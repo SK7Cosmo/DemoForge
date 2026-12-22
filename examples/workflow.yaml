@@ -1,0 +1,122 @@
+url: sample/index.html
+browser_channel: chrome
+branding: branding.yaml
+opening:
+  eyebrow: Product walkthrough
+  title: Launch work, aligned.
+  subtitle: Turn scattered deliverables into one clear, accountable plan.
+  duration: 6
+closing:
+  eyebrow: Stay aligned
+  title: From plans to progress.
+  subtitle: Give every deliverable an owner, a deadline and a visible next step.
+  duration: 6
+visuals:
+  cursor_duration: 0.65
+  transition: 0.65
+workflow:
+  - action: wait
+    chapter: THE CHALLENGE
+    caption: Scattered tasks make it hard to know who owns the next step.
+    pause: 6
+    assertions:
+      - kind: text
+        selector: "#total"
+        expected: "5"
+    keyframe: true
+  - action: hover
+    selector: ".summary"
+    chapter: A SHARED VIEW
+    caption: A live overview makes the team's progress visible at a glance.
+    pause: 5
+    highlight: false
+  - action: click
+    selector: "#new-task"
+    chapter: CREATE A DELIVERABLE
+    caption: Capture important work in the shared launch plan before it gets lost.
+    pause: 4
+    assertions:
+      - kind: visible
+        selector: "#task-dialog"
+  - action: type
+    selector: "#task-title"
+    text: "Approve campaign brief"
+    chapter: DEFINE THE WORK
+    caption: A specific deliverable gives the team a clear, actionable next step.
+    pause: 5
+    zoom: 1.18
+    assertions:
+      - kind: value
+        selector: "#task-title"
+        expected: "Approve campaign brief"
+    keyframe: true
+  - action: click
+    selector: "#save-task"
+    chapter: CREATE A DELIVERABLE
+    caption: Owner and deadline travel with the task, so accountability is built in.
+    pause: 5
+    assertions:
+      - kind: text
+        selector: "#total"
+        expected: "6"
+    keyframe: true
+  - action: select
+    selector: '[aria-label="Status for Approve campaign brief"]'
+    text: In progress
+    chapter: KEEP WORK CURRENT
+    caption: Update a task's status and the team overview reflects change immediately.
+    pause: 5
+    assertions:
+      - kind: text
+        selector: "#progress"
+        expected: "3"
+      - kind: value
+        selector: '[aria-label="Status for Approve campaign brief"]'
+        expected: In progress
+    keyframe: true
+  - action: click
+    selector: '[data-filter="In progress"]'
+    chapter: FOCUS THE TEAM
+    caption: Filter active work to focus standups on what is moving right now.
+    pause: 6
+    assertions:
+      - kind: text
+        selector: "#result-count"
+        expected: "3 of 6"
+    keyframe: true
+  - action: click
+    selector: '[data-filter="All"]'
+    chapter: FIND THE RIGHT TASK
+    caption: Return to the full plan and find the deliverable that needs attention.
+    pause: 3
+  - action: type
+    selector: "#search"
+    text: "brand"
+    chapter: FIND THE RIGHT TASK
+    caption: Search across deliverables to find a specific handoff in seconds.
+    pause: 5
+    assertions:
+      - kind: text
+        selector: "#result-count"
+        expected: "1 of 6"
+    keyframe: true
+  - action: type
+    selector: "#search"
+    text: ""
+    chapter: THE WHOLE PICTURE
+    caption: Clear the search and see the complete launch plan again.
+    pause: 4
+    assertions:
+      - kind: text
+        selector: "#result-count"
+        expected: "6 of 6"
+  - action: click
+    selector: '[data-filter="Completed"]'
+    chapter: MAKE PROGRESS VISIBLE
+    caption: Completed work stays easy to review when the team reports progress.
+    pause: 5
+    assertions:
+      - kind: text
+        selector: "#result-count"
+        expected: "1 of 6"
+    keyframe: true

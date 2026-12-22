@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay — Project workspace</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#1d2c3b;font:17px/1.45 'Segoe UI',Arial,sans-serif}
+button,input,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #0b9178;outline-offset:3px}
+.layout{min-height:100vh;display:grid;grid-template-columns:275px 1fr}.side{background:#162b35;color:#e8f4f1;padding:32px 23px;display:flex;flex-direction:column;gap:36px}
+.brand{display:flex;align-items:center;gap:13px;font-size:29px;font-weight:750;letter-spacing:-1px}.mark{display:grid;place-items:center;background:#6be1ba;color:#16352a;border-radius:13px;width:46px;height:46px;font-size:28px}
+.side small{color:#86a49f;font-size:13px;letter-spacing:1.5px;font-weight:700}.nav{display:grid;gap:9px;margin-top:12px}.nav a{color:#c2d7d3;text-decoration:none;padding:13px 15px;border-radius:9px}.nav a.active{background:#294950;color:#fff;font-weight:600}.workspace{padding:17px 14px;border:1px solid #39545c;border-radius:12px}.workspace b{display:block}.person{margin-top:auto;font-size:15px;display:flex;align-items:center;gap:12px}.avatar{width:36px;height:36px;display:grid;place-items:center;border-radius:50%;background:#d8ebe4;color:#215746;font-weight:700}
+main{padding:35px 45px 28px;max-width:1600px}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:29px}.crumb{color:#697a88;font-size:16px}.eyebrow{color:#087760;font-weight:700;font-size:13px;letter-spacing:1.5px;text-transform:uppercase}h1{font-size:41px;letter-spacing:-1.5px;margin:6px 0 3px;line-height:1.15}h2{font-size:23px;margin:0}p{margin:0;color:#5e7080}.primary{background:#087c64;color:white;border:0;border-radius:9px;padding:13px 20px;font-weight:670;box-shadow:0 3px 9px #087c6425}.primary:hover{background:#066650}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-bottom:24px}.metric{background:white;border:1px solid #dce4eb;border-radius:14px;padding:22px;display:flex;justify-content:space-between;align-items:center}.metric b{display:block;font-size:35px;line-height:1.2;letter-spacing:-1px}.metric span{font-size:15px;color:#657585}.metric-icon{border-radius:14px;background:#e1f5ef;color:#087c64;padding:13px;font-size:24px}
+.panel{background:white;border:1px solid #dce4eb;border-radius:15px;overflow:hidden}.panel-head{padding:22px 24px 18px;display:flex;align-items:center;justify-content:space-between}.panel-head p{font-size:15px;margin-top:4px}.toolbar{display:flex;align-items:center;gap:10px;padding:0 24px 18px}.filter{background:#f1f4f7;color:#4c6071;border:1px solid transparent;border-radius:8px;padding:10px 15px;font-weight:600}.filter[aria-pressed=true]{color:#087c64;background:#e1f5ef;border-color:#b1e4d5}.search{margin-left:auto;padding:10px 14px;border:1px solid #d4dce4;border-radius:8px;width:270px;background:white}.table{width:100%;border-collapse:collapse;text-align:left}.table th{font-size:13px;letter-spacing:.6px;color:#788692;text-transform:uppercase;background:#f7f9fb;padding:13px 24px}.table td{padding:15px 24px;border-top:1px solid #edf0f4;vertical-align:middle}.task-button{border:0;background:transparent;padding:0;text-align:left;font-weight:670;color:#1d2c3b}.task-button:hover{color:#087c64;text-decoration:underline}.tag{display:inline-block;border-radius:7px;padding:4px 10px;font-size:14px;font-weight:600}.waiting{background:#fff3d9;color:#926000}.progress{background:#e6eefc;color:#3460a5}.done{background:#e0f4e9;color:#277451}.owner{display:flex;align-items:center;gap:9px;font-size:15px}.owner .avatar{width:30px;height:30px;font-size:13px}.date{color:#657585;font-size:15px}.status-select{border:0;border-radius:7px;font-size:14px;font-weight:600;padding:6px 9px;max-width:155px}.panel-foot{display:flex;align-items:center;justify-content:space-between;padding:14px 24px;border-top:1px solid #edf0f4;color:#657585;font-size:14px}
+.dialog{border:0;border-radius:18px;padding:32px;width:540px;box-shadow:0 20px 70px #0b253b55;color:#1d2c3b}.dialog::backdrop{background:#142c3d55}.dialog h2{font-size:29px;margin-bottom:8px}.dialog label{display:block;font-weight:600;margin:20px 0 6px}.dialog input,.dialog select{width:100%;border:1px solid #cdd7df;border-radius:9px;padding:12px}.dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:28px}.secondary{background:white;border:1px solid #d5dfe6;border-radius:9px;padding:12px 18px;color:#4c6071}.toast{position:fixed;right:43px;bottom:26px;background:#153f36;color:white;padding:15px 22px;border-radius:10px;box-shadow:0 6px 20px #173d4933;font-weight:600}.toast[hidden]{display:none}.empty{padding:36px;text-align:center;color:#667987}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside class="side">
+  <div class="brand"><span class="mark">↗</span> Relay</div>
+  <div class="workspace"><small>WORKSPACE</small><b>Northstar Studio</b><span style="color:#a5c1bc;font-size:14px">Product team</span></div>
+  <div><small>PROJECTS</small><nav class="nav" aria-label="Projects"><a href="#overview" class="active" aria-current="page">▦ &nbsp; Launch workspace</a></nav></div>
+  <div class="person"><span class="avatar">AL</span><div><b>Alex Lee</b><br><span style="color:#98b9b3">Project lead</span></div></div>
+</aside>
+<main id="overview">
+  <div class="top">
+    <div><div class="crumb">Workspace / Product launch</div><h1>Launch workspace</h1><p>One shared view of every deliverable, owner and deadline.</p></div>
+    <button class="primary" id="new-task">＋ New task</button>
+  </div>
+  <section class="summary" aria-label="Project summary">
+    <div class="metric"><div><span>Total deliverables</span><b id="total">5</b></div><span class="metric-icon">▦</span></div>
+    <div class="metric"><div><span>In progress</span><b id="progress">2</b></div><span class="metric-icon">◷</span></div>
+    <div class="metric"><div><span>Completed</span><b id="completed">1</b></div><span class="metric-icon">✓</span></div>
+  </section>
+  <section class="panel" aria-label="Deliverables">
+    <div class="panel-head"><div><h2>Deliverables</h2><p>Plan, assign and track the work that moves your launch forward.</p></div><span class="eyebrow">Launch sprint</span></div>
+    <div class="toolbar" aria-label="Filter deliverables">
+      <button class="filter" data-filter="All" aria-pressed="true">All tasks</button>
+      <button class="filter" data-filter="In progress" aria-pressed="false">In progress</button>
+      <button class="filter" data-filter="Completed" aria-pressed="false">Completed</button>
+      <input class="search" id="search" type="search" placeholder="Search tasks..." aria-label="Search tasks">
+    </div>
+    <table class="table"><thead><tr><th>Deliverable</th><th>Status</th><th>Owner</th><th>Due date</th></tr></thead><tbody id="tasks"></tbody></table>
+    <div class="panel-foot"><span id="result-count"></span><span>Changes are reflected immediately</span></div>
+  </section>
+</main>
+</div>
+<dialog class="dialog" id="task-dialog">
+  <form id="task-form">
+    <div class="eyebrow">Add a deliverable</div><h2>Create a task</h2><p>Give the team a clear owner and a shared deadline.</p>
+    <label for="task-title">Task name</label><input id="task-title" required placeholder="e.g. Review launch checklist">
+    <label for="task-owner">Owner</label><select id="task-owner"><option>Alex Lee</option><option>Maya Chen</option><option>Jordan Kim</option></select>
+    <label for="task-date">Due date</label><input id="task-date" type="date" value="2027-01-06" required>
+    <div class="dialog-actions"><button type="button" class="secondary" id="cancel-task">Cancel</button><button type="submit" class="primary" id="save-task">Create task</button></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<script>
+let tasks=[
+ {id:1,title:'Finalize launch messaging',status:'In progress',owner:'Maya Chen',due:'Dec 28'},
+ {id:2,title:'Publish landing page',status:'Pending',owner:'Jordan Kim',due:'Dec 30'},
+ {id:3,title:'Prepare product walkthrough',status:'In progress',owner:'Alex Lee',due:'Jan 3'},
+ {id:4,title:'Review brand assets',status:'Completed',owner:'Maya Chen',due:'Dec 20'},
+ {id:5,title:'Send partner briefing',status:'Pending',owner:'Jordan Kim',due:'Jan 5'}
+];
+let filter='All', query='', next=6, toastTimer;
+const $=id=>document.getElementById(id);
+const statuses=['Pending','In progress','Completed'];
+const css=s=>({'Pending':'waiting','In progress':'progress','Completed':'done'})[s];
+function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,3200)}
+function render(){
+ $('total').textContent=tasks.length;
+ $('progress').textContent=tasks.filter(t=>t.status==='In progress').length;
+ $('completed').textContent=tasks.filter(t=>t.status==='Completed').length;
+ const visible=tasks.filter(t=>(filter==='All'||t.status===filter)&&t.title.toLowerCase().includes(query));
+ $('tasks').replaceChildren();
+ for(const task of visible){
+   const row=document.createElement('tr');row.dataset.taskId=task.id;
+   const title=document.createElement('td');title.textContent=task.title;title.style.fontWeight='650';
+   const status=document.createElement('td'),select=document.createElement('select');
+   select.className='status-select '+css(task.status);select.setAttribute('aria-label','Status for '+task.title);
+   for(const value of statuses){const option=new Option(value,value);select.add(option)}
+   select.value=task.status;select.onchange=()=>{task.status=select.value;render();toast('Task status updated')};
+   status.append(select);
+   const owner=document.createElement('td');const holder=document.createElement('div');holder.className='owner';
+   const initials=document.createElement('span');initials.className='avatar';initials.textContent=task.owner.split(' ').map(n=>n[0]).join('');
+   holder.append(initials,document.createTextNode(task.owner));owner.append(holder);
+   const date=document.createElement('td');date.className='date';date.textContent=task.due;
+   row.append(title,status,owner,date);$('tasks').append(row);
+ }
+ if(!visible.length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=4;cell.className='empty';cell.textContent='No matching tasks';row.append(cell);$('tasks').append(row)}
+ $('result-count').textContent=visible.length+' of '+tasks.length+' deliverables';
+}
+document.querySelectorAll('[data-filter]').forEach(button=>button.onclick=()=>{filter=button.dataset.filter;document.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));render()});
+$('search').oninput=e=>{query=e.target.value.toLowerCase();render()};
+$('new-task').onclick=()=>{$('task-form').reset();$('task-dialog').showModal()};
+$('cancel-task').onclick=()=>$('task-dialog').close();
+$('task-form').onsubmit=e=>{e.preventDefault();const due=new Date($('task-date').value+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});
+ tasks.unshift({id:next++,title:$('task-title').value,status:'Pending',owner:$('task-owner').value,due});
+ filter='All';query='';$('search').value='';document.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filter==='All')));
+ $('task-dialog').close();render();toast('New deliverable added')};
+render();
+</script>
+</body>
+</html>
