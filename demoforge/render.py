@@ -1,5 +1,6 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
+import json
 import os
 import re
 import shutil
@@ -12,6 +13,20 @@ from .interfaces import CaptureResult
 
 
 WIDTH, HEIGHT, FPS = 1920, 1080, 30
+BODY_TOP = 12
+BODY_MAX_WIDTH = 1680
+BODY_MAX_HEIGHT = 900
+CAPTION_WIDTH = 1560
+CAPTION_SIZE = 32
+CAPTION_MIN_SIZE = 21
+CHAPTER_SIZE = 24
+CHAPTER_MIN_SIZE = 17
+CAPTION_BOTTOM = 26
+CHAPTER_GAP = 8
+LINE_HEIGHT = 1.2
+HOLD_LIMIT = 0.75
+READING_SECONDS_PER_WORD = 0.3
+READING_BASE_SECONDS = 1.0
 
 
 def ffmpeg_path() -> str:
@@ -37,24 +52,78 @@ def run_ffmpeg(directory: Path, arguments: list[str], log: str = "ffmpeg.log") -
     return process.stderr
 
 
+DURATION = re.compile(r"Duration: (\d+):(\d+):([\d.]+)")
+
+
+def parse_duration(text: str) -> float | None:
+    match = DURATION.search(text)
+    if not match:
+        return None
+    hours, minutes, seconds = match.groups()
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def probe_duration(path: Path) -> float | None:
+    process = subprocess.run(
+        [ffmpeg_path(), "-hide_banner", "-i", str(path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    return parse_duration(process.stderr)
+
+
+@dataclass
+class Layout:
+    ratio: float
+    width: int
+    height: int
+    x: int
+    y: int
+    band_top: int
+    band_height: int
+
+
+def layout(project: Project) -> Layout:
+    ratio = min(BODY_MAX_WIDTH / project.viewport_width, BODY_MAX_HEIGHT / project.viewport_height)
+    width = int(project.viewport_width * ratio) // 2 * 2
+    height = int(project.viewport_height * ratio) // 2 * 2
+    x = (WIDTH - width) // 2
+    return Layout(ratio, width, height, x, BODY_TOP, BODY_TOP + height, HEIGHT - BODY_TOP - height)
+
+
 @dataclass
 class Scene:
     start: float
     end: float
-    caption: str
-    chapter: str
-    box: dict | None
-    zoom: float
+    caption: str = ""
+    chapter: str = ""
+    box: dict | None = None
+    zoom: float = 1.0
+    frame: dict | None = None
 
 
 def scenes_from(capture: CaptureResult) -> list[Scene]:
     starts = {e.step: e for e in capture.events if e.kind == "story_start"}
+    known = {field.name for field in fields(Scene)} - {"start", "end"}
     scenes = []
     for event in capture.events:
         if event.kind == "story_end" and event.step in starts:
             begin = starts[event.step]
-            scenes.append(Scene(begin.time, event.time, **begin.data))
+            data = {key: value for key, value in begin.data.items() if key in known}
+            scenes.append(Scene(begin.time, event.time, **data))
     return scenes
+
+
+def hold_scenes(scenes: list[Scene], limit: float | None = None) -> list[Scene]:
+    """Keep a caption on screen through the short gap before the next scene."""
+    held = []
+    for index, scene in enumerate(scenes):
+        end = scene.end
+        if index + 1 < len(scenes):
+            end = max(end, min(scenes[index + 1].start, scene.end + HOLD_LIMIT))
+        if limit is not None:
+            end = min(end, max(scene.end, limit))
+        held.append(replace(scene, end=end))
+    return held
 
 
 def timestamp(seconds: float, ass: bool = False) -> str:
@@ -74,37 +143,11 @@ def ass_color(hex_color: str) -> str:
 
 
 def ass_text(value: str) -> str:
-    return value.replace("\\", "／").replace("{", "｛").replace("}", "｝").replace("\n", r"\N")
+    return value.replace("\\", "／").replace("{", "｛").replace("}", "｝")
 
 
-def export_subtitles(project: Project, scenes: list[Scene], directory: Path):
-    brand = project.branding
-    foreground, accent, background = map(ass_color, [brand.foreground, brand.accent, brand.background])
-    header = f"""[Script Info]
-ScriptType: v4.00+
-PlayResX: 1920
-PlayResY: 1080
-WrapStyle: 0
-ScaledBorderAndShadow: yes
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Chapter,{brand.font},24,{accent},{accent},{background},{background},-1,0,0,0,100,100,1,0,1,0,0,8,100,100,963,1
-Style: Caption,{brand.font},32,{foreground},{foreground},{background},{background},0,0,0,0,100,100,0,0,1,0,0,8,100,100,993,1
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-"""
-    ass = [header]
-    srt = []
-    for scene in scenes:
-        for style, value in [("Chapter", scene.chapter), ("Caption", scene.caption)]:
-            if value:
-                ass.append(f"Dialogue: 0,{timestamp(scene.start, True)},{timestamp(scene.end, True)},{style},,0,0,0,,{ass_text(value)}\n")
-        if scene.caption:
-            start = timestamp(scene.start + project.opening.duration)
-            end = timestamp(scene.end + project.opening.duration)
-            srt.append(f"{len(srt)+1}\n{start} --> {end}\n{scene.caption}\n")
-    (directory / "captions.ass").write_text("".join(ass), encoding="utf-8")
-    (directory / "walkthrough.srt").write_text("\n".join(srt), encoding="utf-8")
+def ass_block(value: str) -> str:
+    return r"\N".join(ass_text(line) for line in value.splitlines())
 
 
 def font(branding: Branding, size: int, bold: bool = False):
@@ -135,7 +178,254 @@ def wrap(draw, value, face, width):
     return "\n".join(lines)
 
 
-def make_card(card: Card, brand: Branding, path: Path):
+def fit_text(draw, value: str, brand: Branding, width: float, max_lines: int,
+             max_height: float, start: int, minimum: int):
+    """Largest font size that keeps the wrapped text inside its box."""
+    if not value.strip():
+        return start, "", 0, 0.0, True
+    chosen = (minimum, value, 1, minimum * LINE_HEIGHT)
+    for size in range(start, minimum - 1, -1):
+        face = font(brand, size)
+        wrapped = wrap(draw, value, face, width)
+        lines = wrapped.splitlines() or [""]
+        height = len(lines) * size * LINE_HEIGHT
+        chosen = (size, wrapped, len(lines), height)
+        if len(lines) <= max_lines and height <= max_height:
+            return size, wrapped, len(lines), height, True
+    size, wrapped, lines, height = chosen
+    return size, wrapped, lines, height, False
+
+
+def box_center(box: dict) -> tuple[float, float]:
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def union_box(first: dict, second: dict) -> dict:
+    x0 = min(first["x"], second["x"])
+    y0 = min(first["y"], second["y"])
+    x1 = max(first["x"] + first["width"], second["x"] + second["width"])
+    y1 = max(first["y"] + first["height"], second["y"] + second["height"])
+    return {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0}
+
+
+def framing_box(project: Project, box: dict) -> dict:
+    """Target box with a minimum context size and padding, kept inside the viewport."""
+    viewport_width, viewport_height = project.viewport_width, project.viewport_height
+    margin = project.visuals.camera_margin * min(viewport_width, viewport_height)
+    center_x, center_y = box_center(box)
+    width = min(max(box["width"], project.visuals.camera_min_ratio * viewport_width) + 2 * margin,
+                viewport_width)
+    height = min(max(box["height"], project.visuals.camera_min_ratio * viewport_height) + 2 * margin,
+                 viewport_height)
+    x = min(max(center_x - width / 2, 0), viewport_width - width)
+    y = min(max(center_y - height / 2, 0), viewport_height - height)
+    return {"x": round(x, 2), "y": round(y, 2), "width": round(width, 2), "height": round(height, 2)}
+
+
+def fit_zoom(project: Project, frame: dict) -> float:
+    return max(1.0, min(project.viewport_width / frame["width"], project.viewport_height / frame["height"]))
+
+
+def effective_zoom(project: Project, scene: Scene) -> float:
+    if scene.zoom <= 1 or not scene.box:
+        return 1.0
+    frame = framing_box(project, scene.frame or scene.box)
+    return max(1.0, min(scene.zoom, fit_zoom(project, frame)))
+
+
+def crop_rect(project: Project, frame: dict, zoom: float) -> dict:
+    viewport_width, viewport_height = project.viewport_width, project.viewport_height
+    width, height = viewport_width / zoom, viewport_height / zoom
+    center_x, center_y = box_center(frame)
+    x = min(max(center_x - width / 2, 0), viewport_width - width)
+    y = min(max(center_y - height / 2, 0), viewport_height - height)
+    return {"x": round(x, 2), "y": round(y, 2), "width": round(width, 2), "height": round(height, 2)}
+
+
+def contains(outer: dict, inner: dict, tolerance: float = 0.5) -> bool:
+    return (inner["x"] >= outer["x"] - tolerance
+            and inner["y"] >= outer["y"] - tolerance
+            and inner["x"] + inner["width"] <= outer["x"] + outer["width"] + tolerance
+            and inner["y"] + inner["height"] <= outer["y"] + outer["height"] + tolerance)
+
+
+@dataclass
+class Shot:
+    start: float
+    end: float
+    zoom: float
+    x: float
+    y: float
+
+
+def camera_shots(project: Project, scenes: list[Scene]) -> list[Shot]:
+    shots = []
+    for scene in scenes:
+        zoom = effective_zoom(project, scene)
+        x, y = project.viewport_width / 2, project.viewport_height / 2
+        if zoom > 1.0001 and scene.box:
+            frame = framing_box(project, scene.frame or scene.box)
+            x, y = box_center(frame)
+        shots.append(Shot(scene.start, scene.end, zoom, x, y))
+    return shots
+
+
+def _clean(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    cleaned = []
+    for time, value in sorted(points, key=lambda point: point[0]):
+        if cleaned and abs(time - cleaned[-1][0]) < 1e-6:
+            cleaned[-1] = (time, value)
+        else:
+            cleaned.append((time, value))
+    return cleaned
+
+
+def camera_keyframes(project: Project, scenes: list[Scene]):
+    """Zoom and focal-point keyframes. Adjacent shots hold the zoom instead of dipping to 1."""
+    shots = camera_shots(project, scenes)
+    transition = project.visuals.transition
+    zoom = [(0.0, 1.0)]
+    x = [(0.0, project.viewport_width / 2)]
+    y = [(0.0, project.viewport_height / 2)]
+    for shot in shots:
+        ramp = min(transition, max(0.05, (shot.end - shot.start) / 2))
+        zoom.append((shot.start, zoom[-1][1]))
+        zoom.append((shot.start + ramp, shot.zoom))
+        x.append((shot.start, x[-1][1]))
+        y.append((shot.start, y[-1][1]))
+        x.append((shot.start + ramp, shot.x))
+        y.append((shot.start + ramp, shot.y))
+    if zoom[-1][1] > 1.0001:
+        end = shots[-1].end
+        ramp = min(transition, max(0.05, shots[-1].end - shots[-1].start))
+        zoom.append((end, zoom[-1][1]))
+        zoom.append((end + ramp, 1.0))
+    return _clean(zoom), _clean(x), _clean(y)
+
+
+def ease_expression(points: list[tuple[float, float]]) -> str:
+    points = _clean(points)
+    if len(points) < 2:
+        return f"{points[0][1]:.5f}"
+    expression = f"{points[-1][1]:.5f}"
+    for (start, first), (end, second) in reversed(list(zip(points, points[1:]))):
+        frame_start, frame_end = start * FPS, end * FPS
+        span = frame_end - frame_start
+        if span < 0.5:
+            continue
+        if abs(second - first) < 1e-6:
+            value = f"{first:.5f}"
+        else:
+            value = (f"({first:.5f}+({second - first:.5f})*(0.5-0.5*cos(PI*"
+                     f"max(0,min(1,(on-{frame_start:.2f})/{span:.2f})))))")
+        expression = f"if(between(on,{frame_start:.2f},{frame_end:.2f}),{value},{expression})"
+    return expression
+
+
+def zoom_expressions(project: Project, scenes: list[Scene]):
+    zoom, x, y = camera_keyframes(project, scenes)
+    z_expression = ease_expression(zoom)
+    x_expression = ease_expression(x)
+    y_expression = ease_expression(y)
+    # Clamp the focal point to an in-bounds crop throughout the zoom.
+    return (z_expression,
+            f"max(0,min(iw-iw/zoom,({x_expression})-iw/(2*zoom)))",
+            f"max(0,min(ih-ih/zoom,({y_expression})-ih/(2*zoom)))")
+
+
+@dataclass
+class CaptionPlan:
+    step: int
+    chapter: str
+    chapter_size: int
+    chapter_margin: int
+    caption: str
+    caption_size: int
+    caption_lines: int
+    caption_height: float
+    caption_width: float
+    overflow: bool
+
+
+def plan_captions(project: Project, scenes: list[Scene]) -> list[CaptionPlan]:
+    info = layout(project)
+    draw = ImageDraw.Draw(Image.new("RGB", (4, 4)))
+    chapter_room = CHAPTER_SIZE * LINE_HEIGHT
+    available = max(40, info.band_height - CAPTION_BOTTOM - chapter_room - CHAPTER_GAP)
+    plans = []
+    for index, scene in enumerate(scenes, 1):
+        chapter_size, chapter, _, _, _ = fit_text(
+            draw, scene.chapter, project.branding, CAPTION_WIDTH, 1, chapter_room * 1.6,
+            CHAPTER_SIZE, CHAPTER_MIN_SIZE)
+        size, caption, lines, height, fits = fit_text(
+            draw, scene.caption, project.branding, CAPTION_WIDTH,
+            project.visuals.caption_max_lines, available, CAPTION_SIZE, CAPTION_MIN_SIZE)
+        face = font(project.branding, size)
+        width = max((draw.textlength(line, font=face) for line in caption.splitlines()), default=0.0)
+        plans.append(CaptionPlan(
+            step=index, chapter=chapter, chapter_size=chapter_size,
+            chapter_margin=int(round(CAPTION_BOTTOM + height + CHAPTER_GAP)),
+            caption=caption, caption_size=size, caption_lines=lines,
+            caption_height=height, caption_width=width, overflow=not fits,
+        ))
+    return plans
+
+
+def export_subtitles(project: Project, scenes: list[Scene], directory: Path) -> list[CaptionPlan]:
+    brand = project.branding
+    foreground, accent, background = map(ass_color, [brand.foreground, brand.accent, brand.background])
+    header = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Chapter,{brand.font},{CHAPTER_SIZE},{accent},{accent},{background},{background},-1,0,0,0,100,100,1,0,1,0,0,2,120,120,120,1
+Style: Caption,{brand.font},{CAPTION_SIZE},{foreground},{foreground},{background},{background},0,0,0,0,100,100,0,0,1,0,0,2,120,120,{CAPTION_BOTTOM},1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    plans = plan_captions(project, scenes)
+    ass = [header]
+    srt = []
+    for plan, scene in zip(plans, scenes):
+        start, end = timestamp(scene.start, True), timestamp(scene.end, True)
+        if plan.chapter:
+            ass.append(f"Dialogue: 0,{start},{end},Chapter,,0,0,{plan.chapter_margin},,"
+                       f"{{\\fs{plan.chapter_size}}}{ass_block(plan.chapter)}\n")
+        if plan.caption:
+            ass.append(f"Dialogue: 0,{start},{end},Caption,,0,0,{CAPTION_BOTTOM},,"
+                       f"{{\\fs{plan.caption_size}}}{ass_block(plan.caption)}\n")
+        if scene.caption:
+            srt.append(f"{len(srt)+1}\n"
+                       f"{timestamp(scene.start + project.opening.duration)} --> "
+                       f"{timestamp(scene.end + project.opening.duration)}\n{scene.caption}\n")
+    (directory / "captions.ass").write_text("".join(ass), encoding="utf-8")
+    (directory / "walkthrough.srt").write_text("\n".join(srt), encoding="utf-8")
+    return plans
+
+
+def card_layout(draw, card: Card, brand: Branding):
+    title = card.title
+    title_size, title_bottom = 88, 360.0
+    subtitle, body_size, bottom = card.subtitle, 45, 360.0
+    for size in range(88, 55, -4):
+        face = font(brand, size, True)
+        title = wrap(draw, card.title, face, 1690)
+        title_bottom = draw.multiline_textbbox((100, 360), title, font=face, spacing=12)[3]
+        for body in range(45, 29, -3):
+            body_face = font(brand, body)
+            subtitle = wrap(draw, card.subtitle, body_face, 1570)
+            bottom = draw.multiline_textbbox((100, title_bottom + 38), subtitle,
+                                             font=body_face, spacing=12)[3]
+            if bottom <= 900:
+                return size, title, title_bottom, body, subtitle, bottom
+    return title_size, title, title_bottom, body_size, subtitle, bottom
+
+
+def make_card(card: Card, brand: Branding, path: Path) -> dict:
     image = Image.new("RGB", (WIDTH, HEIGHT), brand.background)
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((100, 92, 156, 148), radius=16, fill=brand.accent)
@@ -143,37 +433,91 @@ def make_card(card: Card, brand: Branding, path: Path):
     draw.text((175, 102), brand.name, font=font(brand, 34, True), fill=brand.foreground)
     draw.line((100, 188, 1820, 188), fill=brand.accent, width=2)
     draw.text((100, 300), card.eyebrow.upper(), font=font(brand, 30, True), fill=brand.accent)
-    title_font = font(brand, 88, True)
-    title = wrap(draw, card.title, title_font, 1690)
-    draw.multiline_text((100, 360), title, font=title_font, fill=brand.foreground, spacing=12)
-    bottom = draw.multiline_textbbox((100, 360), title, font=title_font, spacing=12)[3]
-    body_font = font(brand, 45)
-    draw.multiline_text((100, bottom + 38), wrap(draw, card.subtitle, body_font, 1570),
-                        font=body_font, fill=brand.foreground, spacing=12)
+    title_size, title, title_bottom, body_size, subtitle, bottom = card_layout(draw, card, brand)
+    draw.multiline_text((100, 360), title, font=font(brand, title_size, True),
+                        fill=brand.foreground, spacing=12)
+    draw.multiline_text((100, title_bottom + 38), subtitle, font=font(brand, body_size),
+                        fill=brand.foreground, spacing=12)
     draw.rounded_rectangle((100, 945, 420, 955), radius=5, fill=brand.accent)
     image.save(path)
+    return {"title_size": title_size, "subtitle_size": body_size,
+            "bottom": round(bottom, 1), "overflow": bottom > 900}
 
 
-def zoom_expressions(project: Project, scenes: list[Scene]):
-    zoom = "1"
-    center_x = "iw/2"
-    center_y = "ih/2"
-    for scene in reversed(scenes):
-        if scene.zoom <= 1 or not scene.box or scene.end <= scene.start:
-            continue
-        start, end = scene.start * FPS, scene.end * FPS
-        ramp = min(project.visuals.transition * FPS, (end-start)/2)
-        box = scene.box
-        amount = (f"1+{scene.zoom-1:.4f}*(0.5-0.5*cos(PI*"
-                  f"max(0,min(1,min((on-{start:.2f})/{ramp:.2f},({end:.2f}-on)/{ramp:.2f})))))")
-        interval = f"between(on,{start:.2f},{end:.2f})"
-        zoom = f"if({interval},{amount},{zoom})"
-        x = (box["x"] + box["width"]/2) / project.viewport_width
-        y = (box["y"] + box["height"]/2) / project.viewport_height
-        center_x = f"if({interval},iw*{x:.5f},{center_x})"
-        center_y = f"if({interval},ih*{y:.5f},{center_y})"
-    # Clamp the focal point to an in-bounds crop throughout the zoom.
-    return zoom, f"max(0,min(iw-iw/zoom,({center_x})-iw/(2*zoom)))", f"max(0,min(ih-ih/zoom,({center_y})-ih/(2*zoom)))"
+def diagnose(project: Project, scenes: list[Scene], capture: CaptureResult,
+             plans: list[CaptionPlan], cards: dict) -> dict:
+    info = layout(project)
+    warnings: list[str] = []
+    notes: list[str] = []
+    entries = []
+    previous_end = None
+    idle = 0.0
+    for index, (scene, plan) in enumerate(zip(scenes, plans), 1):
+        duration = scene.end - scene.start
+        entry = {"step": index, "start": round(scene.start, 3), "end": round(scene.end, 3),
+                 "duration": round(duration, 3)}
+        if scene.box:
+            frame = framing_box(project, scene.frame or scene.box)
+            zoom = effective_zoom(project, scene)
+            crop = crop_rect(project, frame, zoom)
+            entry["camera"] = {
+                "requested_zoom": scene.zoom,
+                "effective_zoom": round(zoom, 3),
+                "frame": {key: round(value, 2) for key, value in frame.items()},
+                "crop": crop,
+                "frame_visible": contains(crop, frame),
+                "target_visible": contains(crop, scene.box),
+            }
+            if scene.zoom > zoom + 1e-3:
+                notes.append(f"Step {index}: requested zoom {scene.zoom:.2f} limited to {zoom:.2f} "
+                             "to keep the framed target in view.")
+            if not contains(crop, scene.box):
+                warnings.append(f"Step {index}: target box falls outside the camera crop.")
+        entry["caption"] = {"size": plan.caption_size, "lines": plan.caption_lines,
+                            "width": round(plan.caption_width, 1),
+                            "chapter_size": plan.chapter_size, "overflow": plan.overflow}
+        if plan.overflow:
+            warnings.append(f"Step {index}: caption needs more room than the caption band "
+                            f"provides at {plan.caption_size}px.")
+        words = len(scene.caption.split())
+        needed = READING_BASE_SECONDS + READING_SECONDS_PER_WORD * words
+        if scene.caption and duration + 0.05 < needed:
+            warnings.append(f"Step {index}: {duration:.2f}s may be too short for {words} words "
+                            f"(about {needed:.1f}s at a comfortable reading pace).")
+        if previous_end is not None:
+            gap = max(0.0, scene.start - previous_end)
+            entry["gap"] = round(gap, 3)
+            idle += gap
+            if gap > 1.0:
+                notes.append(f"Step {index}: {gap:.2f}s of idle time before this scene.")
+        previous_end = scene.end
+        entries.append(entry)
+    for name, report in cards.items():
+        if report["overflow"]:
+            warnings.append(f"The {name} card text overflows its safe area "
+                            f"({report['bottom']:.0f}px).")
+    return {
+        "viewport": [project.viewport_width, project.viewport_height],
+        "composition": {"body": [info.width, info.height], "offset": [info.x, info.y],
+                        "scale": round(info.ratio, 4), "caption_band": info.band_height},
+        "story_seconds": round(scenes[-1].end if scenes else 0.0, 3),
+        "capture_seconds": round(capture.duration, 3),
+        "idle_seconds": round(idle, 3),
+        "cards": cards,
+        "scenes": entries,
+        "warnings": warnings,
+        "notes": notes,
+        "summary": {
+            "scenes": len(entries),
+            "zoomed": sum(1 for entry in entries
+                          if entry.get("camera", {}).get("effective_zoom", 1) > 1.0),
+            "camera_limited": sum(1 for entry in entries
+                                  if entry.get("camera", {}).get("requested_zoom", 1)
+                                  > entry.get("camera", {}).get("effective_zoom", 1) + 1e-3),
+            "caption_overflow": sum(1 for plan in plans if plan.overflow),
+            "warnings": len(warnings),
+        },
+    }
 
 
 ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), "-an", "-threads", "4"]
@@ -182,31 +526,45 @@ ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "y
 class FFmpegRenderer:
     def render(self, project: Project, capture: CaptureResult, directory: Path) -> Path:
         directory = directory.resolve()
-        scenes = scenes_from(capture)
-        export_subtitles(project, scenes, directory)
+        raw = scenes_from(capture)
+        scenes = hold_scenes(raw, capture.duration)
+        plans = export_subtitles(project, scenes, directory)
         bg = project.branding.background
         color = "0x" + bg.lstrip("#")
         transition = project.visuals.transition
+        cards = {}
         for name, card in [("opening", project.opening), ("closing", project.closing)]:
-            make_card(card, project.branding, directory / f"{name}.png")
-            fade = min(transition, card.duration/3)
+            cards[name] = make_card(card, project.branding, directory / f"{name}.png")
+            fade = min(transition, card.duration / 3)
             run_ffmpeg(directory, ["-loop", "1", "-framerate", str(FPS), "-i", f"{name}.png",
                 "-t", str(card.duration), "-vf",
                 f"fade=t=in:d={fade}:color={color},fade=t=out:st={card.duration-fade}:d={fade}:color={color}",
                 *ENCODE, f"{name}.mp4"])
+        info = layout(project)
+        visual = diagnose(project, raw, capture, plans, cards)
+        visual["caption_hold_seconds"] = round(sum(held.end - scene.end
+                                                  for held, scene in zip(scenes, raw)), 3)
+        (directory / "visual-report.json").write_text(json.dumps(visual, indent=2), encoding="utf-8")
         z, x, y = zoom_expressions(project, scenes)
-        ratio = min(1680/project.viewport_width, 944/project.viewport_height)
-        width = int(project.viewport_width * ratio) // 2 * 2
-        height = int(project.viewport_height * ratio) // 2 * 2
         filters = (
-            f"fps={FPS},zoompan=z='{z}':x='{x}':y='{y}':d=1:s={width}x{height}:fps={FPS},"
-            f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:10:color={color},ass=captions.ass,"
-            f"fade=t=in:d={transition}:color={color},"
-            f"fade=t=out:st={max(0,capture.duration-transition)}:d={transition}:color={color}"
+            f"fps={FPS},zoompan=z='{z}':x='{x}':y='{y}':d=1:s={info.width}x{info.height}:fps={FPS},"
+            f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:{info.y}:color={color},ass=captions.ass,"
+            f"fade=t=in:d={transition}:color={color}"
         )
-        # Drop recorder shutdown padding so the fade ends with the story.
+        # End the body after the final reading pause, fading over the recorder tail
+        # instead of cutting into the last scene. Recorder padding is never shown.
+        story_end = max((scene.end for scene in scenes), default=capture.duration)
+        recording = probe_duration(capture.footage)
+        if recording and recording > story_end + 0.1:
+            body_end = min(story_end + transition, recording)
+            fade_start = story_end
+        else:
+            body_end = capture.duration
+            fade_start = max(0.0, body_end - transition)
+        fade = max(0.1, body_end - fade_start)
+        filters += f",fade=t=out:st={fade_start:.3f}:d={fade:.3f}:color={color}"
         run_ffmpeg(directory, ["-i", str(capture.footage.resolve()), "-filter_threads", "4",
-            "-vf", filters, "-t", str(capture.duration), *ENCODE, "body.mp4"])
+            "-vf", filters, "-t", f"{body_end:.3f}", *ENCODE, "body.mp4"])
         (directory / "segments.txt").write_text("file 'opening.mp4'\nfile 'body.mp4'\nfile 'closing.mp4'\n")
         run_ffmpeg(directory, ["-f", "concat", "-safe", "0", "-i", "segments.txt",
             "-c", "copy", "-movflags", "+faststart", "walkthrough.mp4"])

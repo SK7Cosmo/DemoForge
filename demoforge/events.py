@@ -22,6 +22,10 @@ class EventLog:
     def now(self) -> float:
         return round(time.monotonic() - self.started, 3)
 
+    def align(self) -> None:
+        """Restart the clock at a stable moment, such as the first painted page."""
+        self.started = time.monotonic()
+
     def emit(self, kind: str, step: int | None = None, **data) -> Event:
         event = Event(kind, self.now(), step, data)
         self.events.append(event)

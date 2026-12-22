@@ -82,6 +82,9 @@ def render(project: Path, output: Path = Path("output/demo")):
         evidence = validate_output(path)
         evidence["steps_passed"] = sum(e.kind == "step_passed" for e in captured.events)
         evidence["assertions_passed"] = sum(e.kind == "assertion_passed" for e in captured.events)
+        visual = json.loads((output / "visual-report.json").read_text(encoding="utf-8"))
+        evidence["visual"] = {**visual["summary"], "warnings": visual["warnings"],
+                              "notes": visual["notes"], "report": "visual-report.json"}
         (output / "report.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
         typer.echo(json.dumps(evidence, indent=2))
     except Exception as error:

@@ -36,6 +36,23 @@ def check_assertion(page, assertion: Assertion, timeout: int) -> None:
             target.to_have_value(assertion.expected, timeout=timeout)
 
 
+def framing(page, box: dict | None) -> dict | None:
+    """Union a target with an open modal dialog so the camera keeps the dialog in view."""
+    if box is None:
+        return None
+    modal = page.locator("dialog:modal")
+    if modal.count() == 0:
+        return None
+    dialog = modal.first.bounding_box()
+    if dialog is None:
+        return None
+    x0 = min(box["x"], dialog["x"])
+    y0 = min(box["y"], dialog["y"])
+    x1 = max(box["x"] + box["width"], dialog["x"] + dialog["width"])
+    y1 = max(box["y"] + box["height"], dialog["y"] + dialog["height"])
+    return {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0}
+
+
 def perform(page, step: Action, project: Project, effects: BrowserEffects, log: EventLog, index: int):
     box = None
     target = None
@@ -48,7 +65,7 @@ def perform(page, step: Action, project: Project, effects: BrowserEffects, log: 
             raise RuntimeError(f"Element has no visible bounding box: {step.selector}")
 
     log.emit("story_start", index, caption=step.caption, chapter=step.chapter,
-             box=box, zoom=step.zoom)
+             box=box, frame=framing(page, box), zoom=step.zoom)
     if box:
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         effects.move(page, x, y)
@@ -75,6 +92,7 @@ def perform(page, step: Action, project: Project, effects: BrowserEffects, log: 
             page.mouse.wheel(0, step.scroll_y)
         case "wait":
             pass
+    log.emit("action_performed", index, action=step.action)
     for assertion in step.assertions:
         check_assertion(page, assertion, project.timeout_ms)
         log.emit("assertion_passed", index, assertion=assertion.model_dump())
@@ -92,6 +110,8 @@ class PlaywrightCapture:
         frames.mkdir(exist_ok=True)
         with sync_playwright() as playwright:
             browser = launch(playwright, project)
+            # Start the event clock at recording start so events and footage share an origin.
+            log = EventLog(directory / "events.jsonl")
             context = browser.new_context(
                 viewport=viewport(project), device_scale_factor=1,
                 record_video_dir=str(directory / "raw"),
@@ -100,11 +120,13 @@ class PlaywrightCapture:
             context.set_default_timeout(project.timeout_ms)
             self.effects.install(context, project)
             page = context.new_page()
-            log = EventLog(directory / "events.jsonl")
             video = page.video
             current = None
             try:
                 page.goto(project.url, wait_until="domcontentloaded")
+                # The recorder timeline starts at the first painted page, so align the
+                # event clock there rather than at context creation.
+                log.align()
                 log.emit("navigation", url=page.url)
                 for index, step in enumerate(project.workflow, 1):
                     current = index

@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from demoforge.browser import PlaywrightCapture, check_assertion, explore, launch, sync_playwright
+from demoforge.browser import PlaywrightCapture, check_assertion, explore, framing, launch, sync_playwright
 from demoforge.config import Action, Assertion, load_project
 
 
@@ -26,6 +26,27 @@ def test_real_browser_assertion_failure():
             page.goto(config.url)
             with pytest.raises(AssertionError):
                 check_assertion(page, Assertion(kind="text", selector="#total", expected="99"), 500)
+        finally:
+            browser.close()
+
+
+def test_modal_dialog_is_included_in_framing():
+    config = load_project(EXAMPLE)
+    with sync_playwright() as playwright:
+        browser = launch(playwright, config)
+        try:
+            page = browser.new_page(viewport={"width": config.viewport_width,
+                                              "height": config.viewport_height})
+            page.goto(config.url)
+            page.click("#new-task")
+            box = page.locator("#task-title").bounding_box()
+            frame = framing(page, box)
+            dialog = page.locator("#task-dialog").bounding_box()
+            assert frame is not None
+            assert frame["width"] >= dialog["width"] - 1
+            assert frame["height"] >= dialog["height"] - 1
+            # The target stays inside the context frame.
+            assert frame["x"] <= box["x"] and frame["y"] <= box["y"]
         finally:
             browser.close()
 
