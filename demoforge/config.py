@@ -53,6 +53,8 @@ class Action(StrictModel):
     highlight: bool = True
     assertions: list[Assertion] = Field(default_factory=list)
     keyframe: bool = False
+    # Extra selectors whose descriptors are observed around this step.
+    observe: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_action(self):
@@ -74,6 +76,13 @@ class Visuals(StrictModel):
     caption_max_lines: int = Field(default=2, ge=1, le=4)
 
 
+class CaptureOptions(StrictModel):
+    """Privacy-bounded semantic capture. Geometry is always recorded."""
+
+    semantics: Literal["none", "labels", "text"] = "none"
+    max_text: int = Field(default=120, ge=0, le=1000)
+
+
 class Project(StrictModel):
     url: str
     browser_channel: str | None = None
@@ -83,6 +92,9 @@ class Project(StrictModel):
     timeout_ms: int = Field(default=10000, ge=1000)
     branding: Branding = Field(default_factory=Branding)
     visuals: Visuals = Field(default_factory=Visuals)
+    # Element that represents application context (a modal or other layer).
+    context_selector: str = "dialog:modal"
+    capture: CaptureOptions = Field(default_factory=CaptureOptions)
     opening: Card
     closing: Card
     workflow: list[Action] = Field(min_length=1)
