@@ -1,5 +1,6 @@
 from pathlib import Path
-from urllib.parse import urljoin
+import re
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -16,6 +17,12 @@ FORM_CONTROLS = {"input", "select", "textarea"}
 SECRET_AUTOCOMPLETE = {
     "one-time-code", "cc-number", "cc-csc", "cc-exp", "cc-exp-month", "cc-exp-year",
 }
+
+# URL policy for everything written to the event log. Query, fragment and
+# user-info are dropped; origin and path are kept for usefulness.
+URL_REDACTION = "<redacted>"
+OPAQUE_SCHEMES = {"data", "javascript", "vbscript", "mailto", "tel", "sms"}
+URL_IN_TEXT = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'\"<>]+")
 
 
 def launch(playwright, project: Project):
@@ -62,6 +69,60 @@ def framing(page, box: dict | None, context_selector: str = "dialog:modal") -> d
     return {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0}
 
 
+def _sanitize_malformed_url(value: str) -> str:
+    """Best-effort policy for URLs the standard parser rejects."""
+    base, query_mark, _ = value.partition("?")
+    base, fragment_mark, _ = base.partition("#")
+    scheme, separator, rest = base.partition("://")
+    if separator:
+        authority, slash, tail = rest.partition("/")
+        authority = authority.rsplit("@", 1)[-1]
+        base = f"{scheme}://{authority}{slash}{tail}"
+    if query_mark:
+        base += f"?{URL_REDACTION}"
+    if fragment_mark:
+        base += f"#{URL_REDACTION}"
+    return base
+
+
+def sanitize_url(url: str | None) -> str | None:
+    """Keep origin and path; redact query, fragment and embedded credentials.
+
+    Path segments are preserved for usefulness but can themselves contain
+    sensitive identifiers, so this is a reduction of exposure, not anonymity.
+    """
+    if url is None:
+        return None
+    value = str(url).strip()
+    if not value:
+        return value
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return _sanitize_malformed_url(value)
+    if parts.scheme.lower() in OPAQUE_SCHEMES:
+        # Non-hierarchical payloads (data:, javascript:, mailto:, ...) have no
+        # meaningful origin or path to keep.
+        return f"{parts.scheme}:{URL_REDACTION}"
+    try:
+        return urlunsplit((
+            parts.scheme,
+            parts.netloc.rsplit("@", 1)[-1],
+            parts.path,
+            URL_REDACTION if parts.query else "",
+            URL_REDACTION if parts.fragment else "",
+        ))
+    except ValueError:
+        return _sanitize_malformed_url(value)
+
+
+def sanitize_text(value: str | None) -> str | None:
+    """Redact URLs embedded in free-form diagnostic text."""
+    if value is None:
+        return None
+    return URL_IN_TEXT.sub(lambda match: sanitize_url(match.group(0)) or "", str(value))
+
+
 def clip_text(value: str | None, max_text: int) -> str | None:
     """Collapse whitespace and enforce the configured text-length limit."""
     if value is None or max_text <= 0:
@@ -70,18 +131,58 @@ def clip_text(value: str | None, max_text: int) -> str | None:
     return collapsed[:max_text].rstrip() or None
 
 
+# Conservative sensitive-field hints. Classification is defensive: it lowers
+# exposure but is not anonymisation and can have false positives and negatives.
+SENSITIVE_INPUT_TYPES = {"password", "email", "tel"}
+SENSITIVE_TOKENS = {
+    "2fa", "apikey", "auth", "bearer", "csc", "csrf", "cvc", "cvv", "email",
+    "iban", "jwt", "mfa", "mobile", "nonce", "otp", "passcode", "passwd",
+    "password", "phone", "pin", "pwd", "secret", "sessionid", "ssn", "tel",
+    "telephone", "token", "totp", "xsrf",
+}
+SENSITIVE_PAIRS = {
+    ("access", "key"), ("access", "token"), ("account", "number"),
+    ("api", "key"), ("api", "token"), ("auth", "token"), ("bearer", "token"),
+    ("birth", "date"), ("card", "number"), ("cc", "csc"), ("cc", "exp"),
+    ("cc", "number"), ("credit", "card"), ("e", "mail"), ("email", "address"),
+    ("one", "time"), ("phone", "number"), ("private", "key"),
+    ("routing", "number"), ("secret", "key"), ("security", "code"),
+    ("session", "id"), ("session", "token"), ("social", "security"),
+    ("verification", "code"), ("zip", "code"),
+}
+
+
 def sensitive_autocomplete(value: str | None) -> bool:
     tokens = set((value or "").lower().split())
     return any("password" in token or token in SECRET_AUTOCOMPLETE for token in tokens)
 
 
+def field_tokens(raw: dict) -> list[str]:
+    """Normalise field hints (camelCase, punctuation) into lowercase words."""
+    hints = " ".join(str(raw.get(key) or "") for key in
+                     ("type", "name", "id", "autocomplete", "label", "placeholder"))
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", hints)
+    return re.findall(r"[a-z0-9]+", spaced.lower())
+
+
+def sensitive_field(raw: dict) -> bool:
+    """Heuristic over type, name, id, autocomplete, label and placeholder."""
+    if (raw.get("type") or "").lower() in SENSITIVE_INPUT_TYPES:
+        return True
+    if sensitive_autocomplete(raw.get("autocomplete")):
+        return True
+    tokens = field_tokens(raw)
+    if any(token in SENSITIVE_TOKENS for token in tokens):
+        return True
+    return any(pair in SENSITIVE_PAIRS or pair[::-1] in SENSITIVE_PAIRS
+               for pair in zip(tokens, tokens[1:]))
+
+
 def descriptor_value(raw: dict) -> str | None:
-    """Form values only, never for password-like fields."""
+    """Form values only, never for sensitive fields."""
     if raw.get("tag") not in FORM_CONTROLS:
         return None
-    if (raw.get("type") or "").lower() == "password":
-        return None
-    if sensitive_autocomplete(raw.get("autocomplete")):
+    if sensitive_field(raw):
         return None
     return raw.get("value")
 
@@ -115,7 +216,8 @@ def descriptor(selector: str, count: int = 0, box: dict | None = None,
         # Hidden element text, labels and values are never captured.
         return result
     result["label"] = clip_text(raw.get("label"), max_text)
-    if semantics == "text":
+    secret = sensitive_field(raw)
+    if semantics == "text" and not secret:
         result["text"] = clip_text(raw.get("text"), max_text)
     result["value"] = clip_text(descriptor_value(raw), max_text)
     return result
@@ -137,6 +239,9 @@ DESCRIBE_SCRIPT = r"""
     value: options.visible && formControl && type !== 'password' ? el.value : null,
     type,
     autocomplete: el.getAttribute('autocomplete') || '',
+    name: el.getAttribute('name') || '',
+    id: el.id || '',
+    placeholder: el.getAttribute('placeholder') || '',
   };
 }
 """
@@ -180,8 +285,16 @@ def snapshot(page, step: Action, project: Project) -> dict:
         ],
         "context": describe(page, project.context_selector,
                             options.semantics, options.max_text),
-        "url": page.url,
+        "url": sanitize_url(page.url),
     }
+
+
+def assertion_payload(assertion: Assertion) -> dict:
+    """Assertion dump for the event log, with URL expectations sanitized."""
+    data = assertion.model_dump()
+    if data.get("kind") == "url":
+        data["expected"] = sanitize_url(data.get("expected"))
+    return data
 
 
 def capture_metadata(project: Project) -> dict:
@@ -240,7 +353,7 @@ def perform(page, step: Action, project: Project, effects: BrowserEffects, log: 
         target_descriptor = (describe(page, assertion.selector, project.capture.semantics,
                                       project.capture.max_text)
                              if assertion.selector else None)
-        log.emit("assertion_passed", index, assertion=assertion.model_dump(),
+        log.emit("assertion_passed", index, assertion=assertion_payload(assertion),
                  target=target_descriptor)
     after = snapshot(page, step, project)
     log.emit(
@@ -293,17 +406,17 @@ class PlaywrightCapture:
                 # event clock there rather than at context creation.
                 log.align()
                 log.emit("capture_meta", **capture_metadata(project))
-                log.emit("navigation", url=page.url)
+                log.emit("navigation", url=sanitize_url(page.url))
                 for index, step in enumerate(project.workflow, 1):
                     current = index
                     log.emit("step_started", index, action=step.action, selector=step.selector)
                     perform(page, step, project, self.effects, log, index)
                     if step.keyframe:
                         page.screenshot(path=str(frames / f"step-{index:02d}.png"))
-                    log.emit("step_passed", index, url=page.url)
+                    log.emit("step_passed", index, url=sanitize_url(page.url))
                 duration = log.emit("capture_complete").time
             except Exception as error:
-                log.emit("step_failed", current, error=str(error))
+                log.emit("step_failed", current, error=sanitize_text(str(error)))
                 try:
                     page.screenshot(path=str(directory / "failure.png"), timeout=2000)
                 except Exception:

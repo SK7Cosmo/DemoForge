@@ -141,6 +141,76 @@ def test_password_and_hidden_values_are_not_described():
             browser.close()
 
 
+@pytest.mark.parametrize("semantics", ["none", "labels", "text"])
+def test_sensitive_fields_are_not_described_in_any_mode(semantics):
+    config = load_project(EXAMPLE)
+    with sync_playwright() as playwright:
+        browser = launch(playwright, config)
+        try:
+            page = browser.new_page()
+            page.set_content(
+                '<input id="password" type="password" value="pw-secret">'
+                '<input id="email" type="email" value="person@example.com">'
+                '<input id="phone" type="tel" value="+91 90000 00000">'
+                '<input id="api-key" type="text" value="sk-live-token">'
+                '<input id="otp" type="text" value="123456">'
+                '<input id="task-title" type="text" value="Approve campaign brief">'
+                '<div id="hidden-secret" style="display:none">hidden payload</div>'
+                f'<div id="long-note">{"word " * 80}</div>'
+            )
+            captured = []
+            for selector in ("#password", "#email", "#phone", "#api-key", "#otp"):
+                found = describe(page, selector, semantics=semantics)
+                captured.append(json.dumps(found))
+                assert found["value"] is None
+            serialized = " ".join(captured)
+            for secret in ("pw-secret", "person@example.com", "90000 00000",
+                           "sk-live-token", "123456"):
+                assert secret not in serialized
+
+            ordinary = describe(page, "#task-title", semantics=semantics)
+            if semantics == "none":
+                # Default remains unchanged: no semantics at all.
+                assert ordinary["tag"] is None and ordinary["value"] is None
+            else:
+                assert ordinary["value"] == "Approve campaign brief"
+
+            hidden = describe(page, "#hidden-secret", semantics=semantics)
+            assert hidden["text"] is None
+            assert "hidden payload" not in json.dumps(hidden)
+
+            if semantics == "text":
+                long_note = describe(page, "#long-note", semantics="text", max_text=20)
+                assert long_note["text"] is not None
+                assert len(long_note["text"]) <= 20
+        finally:
+            browser.close()
+
+
+def test_recorded_urls_are_sanitized_in_events(tmp_path):
+    project = load_project(EXAMPLE)
+    project.url = (f"{project.url}?access_token=capture-secret"
+                   "&api_key=capture-key#capture-fragment")
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="visible", selector="#total")],
+    )]
+    PlaywrightCapture().capture(project, tmp_path)
+    text = (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+    for secret in ("capture-secret", "capture-key", "capture-fragment"):
+        assert secret not in text
+
+    events = [json.loads(line) for line in text.splitlines()]
+    navigation = next(e for e in events if e["kind"] == "navigation")
+    assert navigation["data"]["url"].startswith("file:///")
+    assert navigation["data"]["url"].endswith("index.html?<redacted>#<redacted>")
+    passed = next(e for e in events if e["kind"] == "step_passed")
+    assert passed["data"]["url"].endswith("?<redacted>#<redacted>")
+    outcome = next(e for e in events if e["kind"] == "outcome_captured")
+    assert outcome["data"]["url"]["before"].endswith("?<redacted>#<redacted>")
+    assert outcome["data"]["url"]["after"].endswith("?<redacted>#<redacted>")
+
+
 def test_capture_emits_capture_meta_and_step_scoped_outcome(tmp_path):
     project = load_project(EXAMPLE)
     project.workflow = [Action(

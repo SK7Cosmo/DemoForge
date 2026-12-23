@@ -11,10 +11,11 @@ import pytest
 from pydantic import ValidationError
 
 from demoforge.browser import (
-    capture_metadata, clip_text, describe, descriptor, descriptor_value,
-    sensitive_autocomplete,
+    assertion_payload, capture_metadata, clip_text, describe, descriptor,
+    descriptor_value, sanitize_text, sanitize_url, sensitive_autocomplete,
+    sensitive_field, snapshot,
 )
-from demoforge.config import Action, CaptureOptions, load_project
+from demoforge.config import Action, Assertion, CaptureOptions, load_project
 from demoforge.events import Event
 from demoforge.interfaces import CaptureResult
 from demoforge.render import scenes_from
@@ -226,6 +227,138 @@ def test_schema2_events_do_not_change_scene_extraction():
     footage = Path("fixture.webm")
     assert scenes_from(CaptureResult(footage, schema1, 2.0)) == scenes_from(
         CaptureResult(footage, schema2, 2.0))
+
+
+# ---------------------------------------------------------------------------
+# URL sanitization (DF-06 M1.1)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("url, expected", [
+    # Query-string access tokens and secret parameters.
+    ("https://example.com/dashboard?access_token=abc123",
+     "https://example.com/dashboard?<redacted>"),
+    ("https://example.com/api?api_key=sk-live-123&user=me",
+     "https://example.com/api?<redacted>"),
+    # Email addresses in query parameters.
+    ("https://example.com/?email=someone%40example.com",
+     "https://example.com/?<redacted>"),
+    # Fragments can carry secrets too.
+    ("https://example.com/#section-2", "https://example.com/#<redacted>"),
+    ("https://example.com/report#token=abc", "https://example.com/report#<redacted>"),
+    # No query or fragment: unchanged.
+    ("https://example.com/plain/path", "https://example.com/plain/path"),
+    # Relative URLs.
+    ("relative/page.html?token=abc", "relative/page.html?<redacted>"),
+    ("../index.html", "../index.html"),
+    ("?token=abc", "?<redacted>"),
+    # Local file URLs.
+    ("file:///C:/work/index.html?secret=1#frag",
+     "file:///C:/work/index.html?<redacted>#<redacted>"),
+    ("file:///C:/work/index.html", "file:///C:/work/index.html"),
+    # Credentials in user-info never survive.
+    ("https://user:pass@example.com/private", "https://example.com/private"),
+    ("http://user@example.com:8080/path?q=1", "http://example.com:8080/path?<redacted>"),
+    # Malformed and unusual URLs degrade safely.
+    ("not a url at all", "not a url at all"),
+    ("http://[::1", "http://[::1"),
+    ("http://[::1/path?token=secret", "http://[::1/path?<redacted>"),
+    ("data:text/plain,secret", "data:<redacted>"),
+    ("javascript:alert('secret')", "javascript:<redacted>"),
+    ("mailto:someone@example.com", "mailto:<redacted>"),
+    ("", ""),
+])
+def test_sanitize_url(url, expected):
+    assert sanitize_url(url) == expected
+
+
+def test_sanitize_url_handles_none():
+    assert sanitize_url(None) is None
+
+
+def test_sanitize_text_redacts_embedded_urls():
+    text = "Timeout at https://example.com/x?token=abc while loading"
+    assert sanitize_text(text) == "Timeout at https://example.com/x?<redacted> while loading"
+    assert sanitize_text("no links here") == "no links here"
+    assert sanitize_text(None) is None
+
+
+class EmptyLocator:
+    def count(self):
+        return 0
+
+
+class UrlOnlyPage:
+    url = "https://example.com/start?token=secret#frag"
+
+    def locator(self, selector):
+        return EmptyLocator()
+
+
+def test_snapshot_sanitizes_observed_urls():
+    result = snapshot(UrlOnlyPage(), Action(action="wait"), load_project(EXAMPLE))
+    assert result["url"] == "https://example.com/start?<redacted>#<redacted>"
+    assert result["target"] is None
+    assert result["assertions"] == [] and result["observed"] == []
+    assert result["context"]["present"] is False
+
+
+def test_assertion_payload_sanitizes_url_expectations():
+    url_assertion = assertion_payload(
+        Assertion(kind="url", expected="https://example.com/?token=abc#frag"))
+    assert url_assertion["expected"] == "https://example.com/?<redacted>#<redacted>"
+    text_assertion = assertion_payload(
+        Assertion(kind="text", selector="#x", expected="hello"))
+    assert text_assertion["expected"] == "hello"
+
+
+# ---------------------------------------------------------------------------
+# Sensitive-field classification (DF-06 M1.1)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("raw", [
+    {"tag": "input", "type": "password", "value": "pw"},
+    {"tag": "input", "type": "email", "value": "someone@example.com"},
+    {"tag": "input", "type": "tel", "value": "+91 90000 00000"},
+    {"tag": "input", "type": "text", "id": "api-key", "value": "sk-live"},
+    {"tag": "input", "type": "text", "name": "access_token", "value": "token"},
+    {"tag": "input", "type": "text", "id": "apiKey", "value": "sk-live"},
+    {"tag": "input", "type": "text", "id": "otp", "value": "123456"},
+    {"tag": "input", "type": "text", "label": "One-time code", "value": "123456"},
+    {"tag": "input", "type": "text", "id": "card-number", "value": "4111"},
+    {"tag": "input", "type": "text", "placeholder": "Phone number", "value": "1"},
+    {"tag": "input", "type": "text", "autocomplete": "current-password", "value": "x"},
+    {"tag": "input", "type": "text", "id": "session-id", "value": "x"},
+])
+def test_sensitive_fields_are_classified(raw):
+    assert sensitive_field(raw) is True
+    assert descriptor_value(raw) is None
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ({"tag": "input", "type": "text", "id": "task-title", "value": "Approve brief"},
+     "Approve brief"),
+    ({"tag": "input", "type": "search", "id": "search", "value": "brand"}, "brand"),
+    ({"tag": "select", "id": "task-owner", "value": "Alex Lee"}, "Alex Lee"),
+    ({"tag": "textarea", "id": "notes", "value": "hello"}, "hello"),
+    ({"tag": "input", "type": "text", "id": "author", "value": "Maya"}, "Maya"),
+])
+def test_ordinary_fields_keep_their_values(raw, expected):
+    assert sensitive_field(raw) is False
+    assert descriptor_value(raw) == expected
+
+
+def test_sensitive_fields_do_not_capture_text():
+    raw = {"tag": "div", "id": "api-key", "label": "API key",
+           "text": "sk-live-123", "value": None}
+    result = descriptor("#api-key", count=1, box=BOX, visible=True, raw=raw,
+                        semantics="text")
+    assert result["text"] is None
+    assert result["value"] is None
+    assert result["label"] == "API key"
+    ordinary = descriptor("#note", count=1, box=BOX, visible=True,
+                          raw={"tag": "div", "id": "note", "text": "hello"},
+                          semantics="text")
+    assert ordinary["text"] == "hello"
 
 
 # ---------------------------------------------------------------------------
