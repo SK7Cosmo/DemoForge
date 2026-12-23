@@ -29,15 +29,16 @@ demoforge render examples/workflow.yaml --output output/my-run
 
 The sample application is a self-contained local HTML workspace with task creation, status changes, filtering and search. No server is needed. Open the generated `output/my-run/walkthrough.mp4` in a media player.
 
-The verified 75.53-second demonstration is [output/final/walkthrough.mp4](output/final/walkthrough.mp4). See the [execution and validation report](docs/validation.md) for the actual run evidence.
+The verified 77.20-second DF-06 demonstration is [output/df06-final/walkthrough.mp4](output/df06-final/walkthrough.mp4). The v0.1.0 baseline is preserved at [output/baseline-v0.1.0/walkthrough.mp4](output/baseline-v0.1.0/walkthrough.mp4). See the [execution and validation report](docs/validation.md) for the actual run evidence and the before/after comparison.
 
 Each render requires an empty output directory and exports:
 
 - `walkthrough.mp4` — 1920×1080, 30 FPS H.264 video.
 - `walkthrough.srt` — timed captions including the opening offset.
 - `keyframes/` — requested original browser screenshots.
-- `events.jsonl` — timestamped step and assertion events.
+- `events.jsonl` — timestamped step, action and assertion events.
 - `report.json` — decoded output properties and execution counts.
+- `visual-report.json` — camera framing, caption fit, card fit, idle time and pacing diagnostics.
 - Raw browser recording, caption styling and encoder diagnostic logs.
 
 ## Adapt to another application
@@ -75,6 +76,8 @@ workflow:
 ```
 
 Actions include `navigate` (optional relative or absolute `url`), `click`, `type` (with `text`), `select` (native select option value in `text`), `scroll` (with `scroll_y` wheel delta), `hover`, and `wait` (with `pause` in seconds). Action selectors use Playwright syntax. The optional `chapter`, `caption`, `pause`, `zoom`, `highlight`, and `keyframe` properties control storytelling. Assertions include visible, hidden, text (contains), value (equals), and URL (equals).
+
+The `visuals` block tunes presentation: `cursor`, `click_indicator`, `highlight`, `cursor_duration`, `transition`, `camera_margin` (context padding as a fraction of the smaller viewport side), `camera_min_ratio` (minimum framed area of the viewport) and `caption_max_lines`. Camera zoom is always clamped so the framed target stays visible, and captions are sized to fit the reserved band.
 
 Use feature benefit copy for captions. Allow enough reading time, and select the specific target for focused zoom. A branding mapping can also be referenced by a YAML filename relative to the workflow.
 

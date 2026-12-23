@@ -69,6 +69,9 @@ class Visuals(StrictModel):
     highlight: bool = True
     cursor_duration: float = Field(default=0.65, ge=0.1, le=3)
     transition: float = Field(default=0.5, ge=0.1, le=2)
+    camera_margin: float = Field(default=0.08, ge=0, le=0.4)
+    camera_min_ratio: float = Field(default=0.32, ge=0.1, le=1.0)
+    caption_max_lines: int = Field(default=2, ge=1, le=4)
 
 
 class Project(StrictModel):

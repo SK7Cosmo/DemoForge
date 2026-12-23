@@ -44,7 +44,7 @@ workflow:
     chapter: DEFINE THE WORK
     caption: A specific deliverable gives the team a clear, actionable next step.
     pause: 5
-    zoom: 1.18
+    zoom: 1.4
     assertions:
       - kind: value
         selector: "#task-title"
@@ -88,7 +88,7 @@ workflow:
     selector: '[data-filter="All"]'
     chapter: FIND THE RIGHT TASK
     caption: Return to the full plan and find the deliverable that needs attention.
-    pause: 3
+    pause: 4
   - action: type
     selector: "#search"
     text: "brand"
