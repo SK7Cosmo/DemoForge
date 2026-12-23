@@ -58,7 +58,7 @@ Privacy limits are deliberate and documented honestly: no page HTML, DOM tree, c
 
 ## Outcome domain
 
-`demoforge/outcomes.py` is the browser-independent outcome domain. It works on JSON-native dictionaries produced by the capture layer and defines closed vocabularies: outcome statuses `verified`, `failed`, `inconclusive`, `observed`; assertion statuses `passed`, `failed`, `error`, `not_evaluated`; and one reason per derivation path (`all_assertions_passed`, `assertion_failed`, `evaluation_error`, `not_evaluated`, `capture_aborted`, `no_assertions`). Assertion IDs are deterministic and unique within a capture: `step-{step}-a{position}`.
+`demoforge/outcomes.py` is the browser-independent outcome domain. It works on JSON-native dictionaries produced by the capture layer and defines closed vocabularies: outcome statuses `verified`, `failed`, `inconclusive`, `observed`; assertion statuses `passed`, `failed`, `error`, `not_evaluated`; and two reason vocabularies. Outcome reasons are `no_assertions`, `all_assertions_passed`, `assertion_failed`, `assertion_error`, `target_missing`, `page_unavailable`, `capture_aborted`. Assertion reasons are `expectation_met`, `expectation_not_met`, `invalid_selector`, `page_unavailable`, `target_detached`, `descriptor_unavailable`, `capture_aborted`. The two stay distinct except for `page_unavailable` and `capture_aborted`, which apply at both levels. Assertion IDs are deterministic and unique within a capture: `step-{step}-a{position}`.
 
 Outcome derivation follows this truth table:
 

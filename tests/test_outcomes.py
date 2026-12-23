@@ -11,8 +11,9 @@ import pytest
 
 from demoforge.events import Event
 from demoforge.outcomes import (
-    ASSERTION_STATUSES, OUTCOME_REASONS, OUTCOME_STATUSES, REASON_STATUS,
-    STABILITY_STATUSES, assertion_id, assertion_result, changed_fields,
+    ASSERTION_REASON_STATUS, ASSERTION_REASONS, ASSERTION_STATUSES,
+    OUTCOME_REASONS, OUTCOME_STATUSES, REASON_STATUS, STABILITY_STATUSES,
+    assertion_id, assertion_result, assertion_status, changed_fields,
     conclusion, outcome_reason, outcome_status, outcomes_from, stability,
     unverified_changes, verified_claims,
 )
@@ -39,10 +40,23 @@ def test_vocabularies_are_closed_and_consistent():
     assert OUTCOME_STATUSES == ("verified", "failed", "inconclusive", "observed")
     assert ASSERTION_STATUSES == ("passed", "failed", "error", "not_evaluated")
     assert STABILITY_STATUSES == ("unknown", "stable", "unstable")
+    assert OUTCOME_REASONS == (
+        "no_assertions", "all_assertions_passed", "assertion_failed",
+        "assertion_error", "target_missing", "page_unavailable", "capture_aborted",
+    )
+    assert ASSERTION_REASONS == (
+        "expectation_met", "expectation_not_met", "invalid_selector",
+        "page_unavailable", "target_detached", "descriptor_unavailable",
+        "capture_aborted",
+    )
     assert tuple(REASON_STATUS) == OUTCOME_REASONS
+    assert tuple(ASSERTION_REASON_STATUS) == ASSERTION_REASONS
     assert set(REASON_STATUS.values()) == set(OUTCOME_STATUSES)
-    # Every outcome status is reachable through at least one reason.
-    assert len(set(REASON_STATUS.values())) == len(OUTCOME_STATUSES)
+    assert set(ASSERTION_REASON_STATUS.values()) == set(ASSERTION_STATUSES)
+    # The vocabularies stay distinct except where a condition truly applies
+    # at both levels.
+    assert set(OUTCOME_REASONS) & set(ASSERTION_REASONS) == {
+        "page_unavailable", "capture_aborted"}
 
 
 # ---------------------------------------------------------------------------
@@ -62,12 +76,12 @@ def test_vocabularies_are_closed_and_consistent():
     (["failed", "error"], False, ("failed", "assertion_failed")),
     (["error", "failed"], False, ("failed", "assertion_failed")),
     # No failure, at least one evaluation error -> inconclusive.
-    (["error"], False, ("inconclusive", "evaluation_error")),
-    (["passed", "error"], False, ("inconclusive", "evaluation_error")),
-    (["error", "not_evaluated"], False, ("inconclusive", "evaluation_error")),
+    (["error"], False, ("inconclusive", "assertion_error")),
+    (["passed", "error"], False, ("inconclusive", "assertion_error")),
+    (["error", "not_evaluated"], False, ("inconclusive", "assertion_error")),
     # Existing assertions that were not evaluated cannot be verified.
-    (["not_evaluated"], False, ("inconclusive", "not_evaluated")),
-    (["passed", "not_evaluated"], False, ("inconclusive", "not_evaluated")),
+    (["not_evaluated"], False, ("inconclusive", "target_missing")),
+    (["passed", "not_evaluated"], False, ("inconclusive", "target_missing")),
     # Capture aborted before evaluation -> inconclusive.
     ([], True, ("inconclusive", "capture_aborted")),
     (["passed"], True, ("inconclusive", "capture_aborted")),
@@ -84,7 +98,23 @@ def test_assertion_records_and_status_strings_are_equivalent():
     records = [assertion_result(1, 1, "passed", kind="visible", selector="#save"),
                assertion_result(1, 2, "error", kind="text", selector="#total")]
     assert outcome_status(records) == outcome_status(["passed", "error"])
-    assert outcome_reason(records) == "evaluation_error"
+    assert outcome_reason(records) == "assertion_error"
+
+
+@pytest.mark.parametrize("flags, assertions, expected", [
+    ({}, [], ("observed", "no_assertions")),
+    ({"target_missing": True}, [], ("inconclusive", "target_missing")),
+    ({"page_unavailable": True}, [], ("inconclusive", "page_unavailable")),
+    ({"page_unavailable": True, "target_missing": True}, [],
+     ("inconclusive", "page_unavailable")),
+    ({"page_unavailable": True}, ["error"], ("inconclusive", "page_unavailable")),
+    ({"page_unavailable": True}, ["failed"], ("failed", "assertion_failed")),
+    ({"target_missing": True}, ["passed"], ("inconclusive", "target_missing")),
+    ({"target_missing": True}, ["failed"], ("failed", "assertion_failed")),
+])
+def test_outcome_context_reasons(flags, assertions, expected):
+    assert (outcome_status(assertions, **flags),
+            outcome_reason(assertions, **flags)) == expected
 
 
 def test_unknown_assertion_status_is_rejected():
@@ -121,6 +151,8 @@ def test_assertion_result_shape_and_reserved_fields():
     assert result == {"id": "step-3-a2", "index": 2, "status": "passed",
                       "kind": "text", "selector": "#total"}
     assert list(result) == ["id", "index", "status", "kind", "selector"]
+    reasoned = assertion_result(2, 1, "failed", reason="expectation_not_met")
+    assert reasoned["reason"] == "expectation_not_met"
     with pytest.raises(ValueError, match="reserved"):
         assertion_result(1, 1, "passed", id="mine")
     with pytest.raises(ValueError, match="reserved"):
@@ -129,6 +161,19 @@ def test_assertion_result_shape_and_reserved_fields():
         assertion_result(1, 1, "passed", status="failed")
     with pytest.raises(ValueError, match="unknown assertion status"):
         assertion_result(1, 1, "skipped")
+    with pytest.raises(ValueError, match="unknown assertion reason"):
+        assertion_result(1, 1, "passed", reason="nope")
+
+
+def test_assertion_reason_status_mapping():
+    assert assertion_status("expectation_met") == "passed"
+    assert assertion_status("expectation_not_met") == "failed"
+    for reason in ("invalid_selector", "page_unavailable", "target_detached"):
+        assert assertion_status(reason) == "error"
+    for reason in ("descriptor_unavailable", "capture_aborted"):
+        assert assertion_status(reason) == "not_evaluated"
+    with pytest.raises(ValueError, match="unknown assertion reason"):
+        assertion_status("assertion_error")
 
 
 # ---------------------------------------------------------------------------
@@ -280,6 +325,16 @@ def test_conclusion_carries_caller_metadata_as_copies():
     assert result["warnings"] == warnings and result["contradictions"] == contradictions
     assert result["warnings"] is not warnings
     assert result["contradictions"] is not contradictions
+
+
+def test_conclusion_records_context_reasons():
+    missing = conclusion(4, target_missing=True)
+    assert (missing["status"], missing["reason"]) == ("inconclusive", "target_missing")
+    unavailable = conclusion(5, page_unavailable=True)
+    assert (unavailable["status"], unavailable["reason"]) == (
+        "inconclusive", "page_unavailable")
+    failed = conclusion(6, ["failed"], aborted=True, page_unavailable=True)
+    assert (failed["status"], failed["reason"]) == ("failed", "assertion_failed")
 
 
 def test_conclusion_rejects_malformed_assertions():

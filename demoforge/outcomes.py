@@ -9,7 +9,10 @@ assertion ID only.
 
 The vocabularies are closed. An outcome is one of ``verified``, ``failed``,
 ``inconclusive`` or ``observed``; an assertion is ``passed``, ``failed``,
-``error`` or ``not_evaluated``. Derivation follows the documented truth table:
+``error`` or ``not_evaluated``. Outcome reasons and assertion reasons are
+separate closed vocabularies that only share conditions which genuinely apply
+at both levels (``page_unavailable`` and ``capture_aborted``). Derivation
+follows the documented truth table:
 
 ===============================  ====================================
 Condition                        Outcome
@@ -28,23 +31,47 @@ OUTCOME_STATUSES = ("verified", "failed", "inconclusive", "observed")
 
 ASSERTION_STATUSES = ("passed", "failed", "error", "not_evaluated")
 
-# Closed reason vocabulary. Each reason maps to exactly one outcome status.
+# Closed outcome reason vocabulary. Each reason maps to exactly one status.
 OUTCOME_REASONS = (
+    "no_assertions",
     "all_assertions_passed",
     "assertion_failed",
-    "evaluation_error",
-    "not_evaluated",
+    "assertion_error",
+    "target_missing",
+    "page_unavailable",
     "capture_aborted",
-    "no_assertions",
 )
 
 REASON_STATUS = {
+    "no_assertions": "observed",
     "all_assertions_passed": "verified",
     "assertion_failed": "failed",
-    "evaluation_error": "inconclusive",
-    "not_evaluated": "inconclusive",
+    "assertion_error": "inconclusive",
+    "target_missing": "inconclusive",
+    "page_unavailable": "inconclusive",
     "capture_aborted": "inconclusive",
-    "no_assertions": "observed",
+}
+
+# Closed assertion-level reason vocabulary. It stays distinct from the outcome
+# reasons except for conditions that genuinely apply at both levels.
+ASSERTION_REASONS = (
+    "expectation_met",
+    "expectation_not_met",
+    "invalid_selector",
+    "page_unavailable",
+    "target_detached",
+    "descriptor_unavailable",
+    "capture_aborted",
+)
+
+ASSERTION_REASON_STATUS = {
+    "expectation_met": "passed",
+    "expectation_not_met": "failed",
+    "invalid_selector": "error",
+    "page_unavailable": "error",
+    "target_detached": "error",
+    "descriptor_unavailable": "not_evaluated",
+    "capture_aborted": "not_evaluated",
 }
 
 STABILITY_STATUSES = ("unknown", "stable", "unstable")
@@ -109,14 +136,18 @@ def assertion_result(step: int, position: int, status: str, **fields) -> dict:
     for key, value in fields.items():
         if key in result:
             raise ValueError(f"reserved assertion field: {key}")
+        if key == "reason" and value is not None and value not in ASSERTION_REASONS:
+            raise ValueError(f"unknown assertion reason: {value!r}")
         result[key] = value
     return result
 
 
-def outcome_reason(assertions=(), aborted: bool = False) -> str:
+def outcome_reason(assertions=(), aborted: bool = False,
+                   target_missing: bool = False,
+                   page_unavailable: bool = False) -> str:
     """Derive the closed reason for a step outcome.
 
-    Failed assertions take precedence over evaluation errors, which take
+    Failed assertions take precedence over evaluation problems, which take
     precedence over incomplete evaluation. An abort is only decisive when no
     assertion definitively failed.
     """
@@ -125,18 +156,34 @@ def outcome_reason(assertions=(), aborted: bool = False) -> str:
         return "assertion_failed"
     if aborted:
         return "capture_aborted"
+    if page_unavailable:
+        return "page_unavailable"
     if "error" in statuses:
-        return "evaluation_error"
+        return "assertion_error"
+    if target_missing:
+        return "target_missing"
     if not statuses:
         return "no_assertions"
     if all(status == "passed" for status in statuses):
         return "all_assertions_passed"
-    return "not_evaluated"
+    # Assertions exist but none was evaluated and nothing explains why: the
+    # target was never observable.
+    return "target_missing"
 
 
-def outcome_status(assertions=(), aborted: bool = False) -> str:
+def outcome_status(assertions=(), aborted: bool = False,
+                   target_missing: bool = False,
+                   page_unavailable: bool = False) -> str:
     """Derive the outcome status from the truth table."""
-    return REASON_STATUS[outcome_reason(assertions, aborted)]
+    return REASON_STATUS[outcome_reason(assertions, aborted, target_missing,
+                                       page_unavailable)]
+
+
+def assertion_status(reason: str) -> str:
+    """Assertion status for an assertion-level reason."""
+    if reason not in ASSERTION_REASON_STATUS:
+        raise ValueError(f"unknown assertion reason: {reason!r}")
+    return ASSERTION_REASON_STATUS[reason]
 
 
 def changed_fields(before: dict | None, after: dict | None) -> dict:
@@ -216,6 +263,7 @@ def stability(before: dict | None, after: dict | None) -> dict:
 
 def conclusion(step: int | None, assertions=(), before: dict | None = None,
                after: dict | None = None, aborted: bool = False,
+               target_missing: bool = False, page_unavailable: bool = False,
                warnings=(), contradictions=()) -> dict:
     """Build a JSON-native outcome conclusion for one step.
 
@@ -228,8 +276,8 @@ def conclusion(step: int | None, assertions=(), before: dict | None = None,
     records = [_record(assertion) for assertion in assertions]
     return {
         "step": step,
-        "status": outcome_status(records, aborted),
-        "reason": outcome_reason(records, aborted),
+        "status": outcome_status(records, aborted, target_missing, page_unavailable),
+        "reason": outcome_reason(records, aborted, target_missing, page_unavailable),
         "assertions": [
             {"id": record.get("id"), "status": record["status"],
              "kind": record.get("kind"), "selector": record.get("selector")}
