@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from demoforge.config import Action, Assertion, Card, Visuals, load_project
-from demoforge.events import Event, EventLog
+from demoforge.events import Event, EventLog, read_events
 from demoforge.interfaces import CaptureResult
 from demoforge.render import (
     HOLD_LIMIT, Scene, camera_keyframes, contains, crop_rect, diagnose, effective_zoom,
@@ -69,6 +69,65 @@ def test_event_clock_aligns_to_recording_origin(tmp_path):
     log.align()
     aligned = log.emit("aligned")
     assert aligned.time < 0.02
+
+
+def test_read_events_round_trips_jsonl(tmp_path):
+    log = EventLog(tmp_path / "events.jsonl")
+    log.emit("step_started", 1, action="click", selector="#save")
+    log.emit("assertion_passed", 1,
+             assertion={"kind": "visible", "selector": "#save", "expected": None},
+             target={"selector": "#save", "count": 1, "present": True, "visible": True,
+                     "box": {"x": 1.5, "y": 2.0, "width": 3.0, "height": 4.0},
+                     "tag": "button", "role": None, "label": None, "text": None,
+                     "value": None})
+    log.emit("step_passed", 1, url="file:///fixture/index.html")
+    assert read_events(tmp_path / "events.jsonl") == log.events
+
+
+def test_read_events_preserves_unicode(tmp_path):
+    log = EventLog(tmp_path / "events.jsonl")
+    caption = "Crème brûlée – 日本語 – 🚀"
+    log.emit("story_start", 1, caption=caption)
+    text = (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+    # The log is written with ensure_ascii=False, so the text survives verbatim.
+    assert caption in text
+    assert read_events(tmp_path / "events.jsonl") == log.events
+    assert read_events(tmp_path / "events.jsonl")[0].data["caption"] == caption
+
+
+def test_read_events_preserves_multiple_event_order(tmp_path):
+    log = EventLog(tmp_path / "events.jsonl")
+    kinds = ["first", "second", "third", "fourth"]
+    for kind in kinds:
+        log.emit(kind)
+    assert [event.kind for event in read_events(log.path)] == kinds
+
+
+def test_read_events_rejects_malformed_jsonl(tmp_path):
+    path = tmp_path / "events.jsonl"
+    path.write_text('{"kind": "ok", "time": 0.0, "step": null, "data": {}}\n'
+                    '{"kind": broken\n', encoding="utf-8")
+    with pytest.raises(ValueError, match=r"events\.jsonl:2: malformed event JSON"):
+        read_events(path)
+
+
+def test_read_events_rejects_malformed_envelopes(tmp_path):
+    path = tmp_path / "events.jsonl"
+    for line in ('[1, 2]\n', '{"time": 0.0}\n', '{"kind": "", "time": 0.0}\n',
+                 '{"kind": "x", "time": "soon"}\n',
+                 '{"kind": "x", "time": 0.0, "step": "one"}\n',
+                 '{"kind": "x", "time": 0.0, "data": []}\n'):
+        path.write_text(line, encoding="utf-8")
+        with pytest.raises(ValueError):
+            read_events(path)
+
+
+def test_read_events_empty_file(tmp_path):
+    path = tmp_path / "events.jsonl"
+    path.write_text("", encoding="utf-8")
+    assert read_events(path) == []
+    path.write_text("\n\n", encoding="utf-8")
+    assert read_events(path) == []
 
 
 def test_scene_subtitle_and_zoom(tmp_path):

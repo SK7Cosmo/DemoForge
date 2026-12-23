@@ -56,6 +56,28 @@ Instrumentation points: a pre-action snapshot of the target, assertion selectors
 
 Privacy limits are deliberate and documented honestly: no page HTML, DOM tree, cookies, storage or network data is collected; truncation bounds exposure but is not anonymisation, and a truncated secret is still a leak; URL sanitization removes query, fragment and credentials but not sensitive path content; free-form browser error text is best-effort URL-scrubbed, not otherwise rewritten; captions, selectors and application labels are authored or application content; and enabling `text` or `labels` on a page with sensitive material that the heuristic does not recognise remains the author's responsibility. The event log is written to disk by design.
 
+## Outcome domain
+
+`demoforge/outcomes.py` is the browser-independent outcome domain. It works on JSON-native dictionaries produced by the capture layer and defines closed vocabularies: outcome statuses `verified`, `failed`, `inconclusive`, `observed`; assertion statuses `passed`, `failed`, `error`, `not_evaluated`; and one reason per derivation path (`all_assertions_passed`, `assertion_failed`, `evaluation_error`, `not_evaluated`, `capture_aborted`, `no_assertions`). Assertion IDs are deterministic and unique within a capture: `step-{step}-a{position}`.
+
+Outcome derivation follows this truth table:
+
+| Condition | Outcome |
+|---|---|
+| No assertions, step completed | `observed` |
+| All evaluated assertions passed | `verified` |
+| At least one assertion failed | `failed` |
+| No definitive failure, at least one evaluation error | `inconclusive` |
+| Capture aborted before evaluation | `inconclusive` |
+
+A definitive failure takes precedence over evaluation errors, and an abort is only decisive when nothing failed. Assertions that were not evaluated can never produce `verified`. An assertion timeout is classified as `failed` by the browser integration when it is evaluated.
+
+A conclusion records the step, status, reason, assertion summaries, `verified_claims` (only passed assertions, referenced by ID), `unverified_changes`, `contradictions`, `warnings` and `stability`. `changed_fields(before, after)` compares two descriptors field by field in canonical order and reports only changes: a change never implies success or failure. A descriptor change is unverified unless a passed assertion with the same selector can vouch for that field. Stability is `stable`, `unstable` or `unknown`; one-sided observations stay unknown rather than being inferred.
+
+Replay is plain serialization: `read_events(path)` reconstructs `Event` objects from a UTF-8 JSONL log with ordering and payloads preserved, raising a clear error for malformed records, and `outcomes_from(events)` extracts `outcome_concluded` payloads in order, ignoring unrelated and unknown kinds so historical logs without conclusions replay as an empty list.
+
+Privacy stays layered: the capture layer owns sanitization of URLs, descriptors and assertion expectations. The outcome domain never reads page content, carries no expectation of its own, and never persists raw exception text; it only references already-sanitized assertion records by ID.
+
 ## Camera model
 
 Each scene contributes a camera shot. A shot's focal frame is the target box, unioned with the configured application context (default `dialog:modal`), expanded to a minimum fraction of the viewport, padded by a configurable margin and shifted inside the viewport. The effective zoom is the smallest of the authored zoom, the zoom at which that frame exactly fills the view, and the authored limit. Zoom and focal point become time-keyframed segments interpolated with a cosine ease. A flat segment holds the current zoom between adjacent scenes, so back-to-back shots do not dip to full frame. After the last scene the zoom eases back to 1 while the body fades out.
