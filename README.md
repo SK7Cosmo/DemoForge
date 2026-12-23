@@ -36,7 +36,7 @@ Each render requires an empty output directory and exports:
 - `walkthrough.mp4` — 1920×1080, 30 FPS H.264 video.
 - `walkthrough.srt` — timed captions including the opening offset.
 - `keyframes/` — requested original browser screenshots.
-- `events.jsonl` — timestamped step, action and assertion events.
+- `events.jsonl` — timestamped step, action, assertion and descriptor events (schema 2).
 - `report.json` — decoded output properties and execution counts.
 - `visual-report.json` — camera framing, caption fit, card fit, idle time and pacing diagnostics.
 - Raw browser recording, caption styling and encoder diagnostic logs.
@@ -78,6 +78,8 @@ workflow:
 Actions include `navigate` (optional relative or absolute `url`), `click`, `type` (with `text`), `select` (native select option value in `text`), `scroll` (with `scroll_y` wheel delta), `hover`, and `wait` (with `pause` in seconds). Action selectors use Playwright syntax. The optional `chapter`, `caption`, `pause`, `zoom`, `highlight`, and `keyframe` properties control storytelling. Assertions include visible, hidden, text (contains), value (equals), and URL (equals).
 
 The `visuals` block tunes presentation: `cursor`, `click_indicator`, `highlight`, `cursor_duration`, `transition`, `camera_margin` (context padding as a fraction of the smaller viewport side), `camera_min_ratio` (minimum framed area of the viewport) and `caption_max_lines`. Camera zoom is always clamped so the framed target stays visible, and captions are sized to fit the reserved band.
+
+Semantic instrumentation is opt-in. The `capture` block accepts `semantics` (`none` by default, `labels`, or `text`) and `max_text` (default 120). `context_selector` (default `dialog:modal`) names the element that represents application context for framing, the effects overlay and captured descriptors. Per-step `observe` selectors record extra element descriptors before and after the step. Password values and hidden-element text are never captured. Leave semantics at `none` unless the demonstrated page contains no sensitive content; truncation bounds exposure but is not anonymisation.
 
 Use feature benefit copy for captions. Allow enough reading time, and select the specific target for focused zoom. A branding mapping can also be referenced by a YAML filename relative to the workflow.
 

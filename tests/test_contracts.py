@@ -431,7 +431,7 @@ def test_configuration_defaults_are_frozen():
     assert Action(action="wait").model_dump() == {
         "action": "wait", "selector": None, "text": None, "url": None, "scroll_y": 500,
         "caption": "", "chapter": "", "pause": 3, "zoom": 1.0, "highlight": True,
-        "assertions": [], "keyframe": False,
+        "assertions": [], "keyframe": False, "observe": [],
     }
     assert Branding().model_dump() == {
         "name": "DemoForge", "accent": "#40D6A4", "background": "#101C2B",
@@ -446,6 +446,8 @@ def test_configuration_defaults_are_frozen():
         "url": "file:///fixture/index.html", "browser_channel": None, "headless": True,
         "viewport_width": 1600, "viewport_height": 900, "timeout_ms": 10000,
         "branding": Branding().model_dump(), "visuals": Visuals().model_dump(),
+        "context_selector": "dialog:modal",
+        "capture": {"semantics": "none", "max_text": 120},
     }
 
 

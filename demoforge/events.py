@@ -4,6 +4,11 @@ from pathlib import Path
 import time
 
 
+# The JSONL envelope is unchanged. Schema 2 is additive: a ``capture_meta``
+# event marks it, and consumers treat a missing marker as schema 1.
+SCHEMA_VERSION = 2
+
+
 @dataclass
 class Event:
     kind: str

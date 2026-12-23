@@ -13,6 +13,7 @@ class DOMEffects:
             "ripple": project.visuals.click_indicator,
             "highlight": project.visuals.highlight,
             "duration": project.visuals.cursor_duration * 1000,
+            "context": project.context_selector,
         })
         context.add_init_script(script=f"({SCRIPT})({options})")
 
@@ -46,7 +47,10 @@ o => {
     let x=innerWidth*.82, y=innerHeight*.84, timer;
     pointer.style.transform = `translate(${x}px,${y}px)`;
     const syncLayer = () => {
-      const parent = document.querySelector('dialog:modal') || document.documentElement;
+      // Follow the configured context layer only when it is a native dialog;
+      // other layers may clip or transform the overlay, so stay at the root.
+      const found = document.querySelector(o.context || 'dialog:modal');
+      const parent = found && found.tagName === 'DIALOG' ? found : document.documentElement;
       if (layer.parentNode !== parent) parent.append(layer);
     };
     window.__demoForgeEffects = {

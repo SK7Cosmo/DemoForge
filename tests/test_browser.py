@@ -3,7 +3,10 @@ import json
 
 import pytest
 
-from demoforge.browser import PlaywrightCapture, check_assertion, explore, framing, launch, sync_playwright
+from demoforge.browser import (
+    PlaywrightCapture, check_assertion, describe, explore, framing, launch,
+    sync_playwright,
+)
 from demoforge.config import Action, Assertion, load_project
 
 
@@ -49,6 +52,154 @@ def test_modal_dialog_is_included_in_framing():
             assert frame["x"] <= box["x"] and frame["y"] <= box["y"]
         finally:
             browser.close()
+
+
+def test_modal_dialog_framing_is_configurable():
+    config = load_project(EXAMPLE)
+    with sync_playwright() as playwright:
+        browser = launch(playwright, config)
+        try:
+            page = browser.new_page(viewport={"width": config.viewport_width,
+                                              "height": config.viewport_height})
+            page.set_content(
+                '<div role="dialog" style="position:absolute;left:100px;top:100px;'
+                'width:400px;height:300px"></div>'
+                '<div id="target" style="position:absolute;left:150px;top:150px;'
+                'width:40px;height:20px"></div>'
+            )
+            box = page.locator("#target").bounding_box()
+            # The default selector finds no native modal dialog.
+            assert framing(page, box) is None
+            frame = framing(page, box, 'div[role="dialog"]')
+            assert frame is not None
+            assert frame["x"] <= 100 and frame["y"] <= 100
+            assert frame["width"] >= 400 and frame["height"] >= 300
+            assert frame["x"] <= box["x"] and frame["y"] <= box["y"]
+        finally:
+            browser.close()
+
+
+def test_overlay_context_follows_native_dialog_only():
+    from demoforge.effects import DOMEffects
+
+    config = load_project(EXAMPLE)
+    layer_parent = ("() => document.querySelector('div[aria-hidden=\"true\"]')"
+                    ".parentElement.id || 'root'")
+    with sync_playwright() as playwright:
+        browser = launch(playwright, config)
+        try:
+            context = browser.new_context(viewport={"width": config.viewport_width,
+                                                    "height": config.viewport_height})
+            DOMEffects().install(context, config)
+            page = context.new_page()
+            page.set_content('<dialog id="native">native</dialog>'
+                             '<div role="dialog" id="custom">custom</div>')
+            page.evaluate("() => document.querySelector('#native').showModal()")
+            page.evaluate("() => window.__demoForgeEffects?.move(10, 10)")
+            assert page.evaluate(layer_parent) == "native"
+            page.evaluate("() => document.querySelector('#native').close()")
+            page.evaluate("() => window.__demoForgeEffects?.move(10, 10)")
+            assert page.evaluate(layer_parent) == "root"
+
+            # A non-dialog context never receives the overlay (it may clip it).
+            config.context_selector = 'div[role="dialog"]'
+            custom = browser.new_context(viewport={"width": config.viewport_width,
+                                                   "height": config.viewport_height})
+            DOMEffects().install(custom, config)
+            page = custom.new_page()
+            page.set_content('<div role="dialog" id="custom">custom</div>')
+            page.evaluate("() => window.__demoForgeEffects?.move(10, 10)")
+            assert page.evaluate(layer_parent) == "root"
+        finally:
+            browser.close()
+
+
+def test_password_and_hidden_values_are_not_described():
+    config = load_project(EXAMPLE)
+    with sync_playwright() as playwright:
+        browser = launch(playwright, config)
+        try:
+            page = browser.new_page()
+            page.set_content(
+                '<input id="pw" type="password" value="hunter2">'
+                '<input id="name" type="text" value="Alex">'
+                '<div id="hidden" style="display:none">a hidden secret</div>'
+            )
+            password = describe(page, "#pw", semantics="text")
+            assert password["present"] is True and password["visible"] is True
+            assert password["value"] is None
+            assert "hunter2" not in json.dumps(password)
+            assert describe(page, "#name", semantics="text")["value"] == "Alex"
+            hidden = describe(page, "#hidden", semantics="text")
+            assert hidden["present"] is True and hidden["visible"] is False
+            assert hidden["box"] is None and hidden["text"] is None
+            assert "a hidden secret" not in json.dumps(hidden)
+            # Absent and invalid selectors degrade instead of raising.
+            assert describe(page, "#missing")["present"] is False
+            assert describe(page, "::not-a-selector::")["present"] is False
+        finally:
+            browser.close()
+
+
+def test_capture_emits_capture_meta_and_step_scoped_outcome(tmp_path):
+    project = load_project(EXAMPLE)
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="text", selector="#total", expected="5")],
+        observe=["#progress"],
+    )]
+    result = PlaywrightCapture().capture(project, tmp_path)
+    events = result.events
+    kinds = [event.kind for event in events]
+
+    # capture_meta is the first event after alignment, before navigation.
+    assert kinds[0] == "capture_meta"
+    meta = events[0]
+    assert meta.step is None
+    assert meta.data == {"schema": 2, "tool": "demoforge", "version": "0.1.0",
+                         "viewport": {"width": 1600, "height": 900},
+                         "context_selector": "dialog:modal"}
+    assert kinds.index("capture_meta") < kinds.index("navigation")
+
+    start = next(e for e in events if e.kind == "story_start")
+    assertion = next(e for e in events if e.kind == "assertion_passed")
+    outcome = next(e for e in events if e.kind == "outcome_captured")
+    end = next(e for e in events if e.kind == "story_end")
+    assert outcome.step == 1 and assertion.step == 1
+    assert start.time <= assertion.time <= outcome.time <= end.time
+
+    # Assertion evaluation is surrounded by its own target descriptor.
+    assert assertion.data["target"]["selector"] == "#total"
+    assert assertion.data["target"]["present"] is True
+    assert assertion.data["target"]["box"]["width"] > 0
+
+    assert outcome.data["target"] == {"before": None, "after": None}
+    assert outcome.data["assertions"][0]["index"] == 1
+    assert outcome.data["assertions"][0]["selector"] == "#total"
+    assert outcome.data["assertions"][0]["after"]["present"] is True
+    assert outcome.data["observed"][0]["selector"] == "#progress"
+    assert outcome.data["context"]["before"]["selector"] == "dialog:modal"
+    assert outcome.data["url"]["before"] == outcome.data["url"]["after"]
+
+
+def test_capture_semantics_are_off_by_default_and_opt_in(tmp_path):
+    project = load_project(EXAMPLE)
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="text", selector="#total", expected="5")],
+    )]
+    result = PlaywrightCapture().capture(project, tmp_path)
+    target = next(e for e in result.events if e.kind == "assertion_passed").data["target"]
+    # Geometry is always captured; semantics are not.
+    assert target["box"] is not None
+    assert target["tag"] is None and target["label"] is None
+    assert target["text"] is None and target["value"] is None
+
+    project.capture.semantics = "text"
+    result = PlaywrightCapture().capture(project, tmp_path / "with-semantics")
+    target = next(e for e in result.events if e.kind == "assertion_passed").data["target"]
+    assert target["tag"] == "b"
+    assert target["text"] == "5"
 
 
 def test_capture_failure_emits_diagnostics(tmp_path):
