@@ -211,6 +211,29 @@ def test_recorded_urls_are_sanitized_in_events(tmp_path):
     assert outcome["data"]["url"]["after"].endswith("?<redacted>#<redacted>")
 
 
+def test_url_assertion_expectation_is_sanitized_in_both_events(tmp_path):
+    project = load_project(EXAMPLE)
+    project.url = (f"{project.url}?access_token=url-assertion-secret"
+                   "#assertion-fragment")
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="url", expected=project.url)],
+    )]
+    PlaywrightCapture().capture(project, tmp_path)
+    text = (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+    for secret in ("url-assertion-secret", "assertion-fragment"):
+        assert secret not in text
+
+    events = [json.loads(line) for line in text.splitlines()]
+    expected = project.url.split("?")[0] + "?<redacted>#<redacted>"
+    passed = next(e for e in events if e["kind"] == "assertion_passed")
+    assert passed["data"]["assertion"]["kind"] == "url"
+    assert passed["data"]["assertion"]["expected"] == expected
+    outcome = next(e for e in events if e["kind"] == "outcome_captured")
+    assert outcome["data"]["assertions"][0]["kind"] == "url"
+    assert outcome["data"]["assertions"][0]["expected"] == expected
+
+
 def test_capture_emits_capture_meta_and_step_scoped_outcome(tmp_path):
     project = load_project(EXAMPLE)
     project.workflow = [Action(

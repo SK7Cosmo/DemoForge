@@ -11,9 +11,9 @@ import pytest
 from pydantic import ValidationError
 
 from demoforge.browser import (
-    assertion_payload, capture_metadata, clip_text, describe, descriptor,
-    descriptor_value, sanitize_text, sanitize_url, sensitive_autocomplete,
-    sensitive_field, snapshot,
+    assertion_expected, assertion_payload, capture_metadata, clip_text, describe,
+    descriptor, descriptor_value, sanitize_text, sanitize_url,
+    sensitive_autocomplete, sensitive_field, snapshot,
 )
 from demoforge.config import Action, Assertion, CaptureOptions, load_project
 from demoforge.events import Event
@@ -303,12 +303,12 @@ def test_snapshot_sanitizes_observed_urls():
 
 
 def test_assertion_payload_sanitizes_url_expectations():
-    url_assertion = assertion_payload(
-        Assertion(kind="url", expected="https://example.com/?token=abc#frag"))
-    assert url_assertion["expected"] == "https://example.com/?<redacted>#<redacted>"
-    text_assertion = assertion_payload(
-        Assertion(kind="text", selector="#x", expected="hello"))
-    assert text_assertion["expected"] == "hello"
+    url = Assertion(kind="url", expected="https://example.com/?token=abc#frag")
+    assert assertion_expected(url) == "https://example.com/?<redacted>#<redacted>"
+    assert assertion_payload(url)["expected"] == "https://example.com/?<redacted>#<redacted>"
+    text = Assertion(kind="text", selector="#x", expected="hello")
+    assert assertion_expected(text) == "hello"
+    assert assertion_payload(text)["expected"] == "hello"
 
 
 # ---------------------------------------------------------------------------

@@ -289,11 +289,17 @@ def snapshot(page, step: Action, project: Project) -> dict:
     }
 
 
+def assertion_expected(assertion: Assertion) -> str | None:
+    """Sanitize URL expectations only; other expectations stay untouched."""
+    if assertion.kind == "url":
+        return sanitize_url(assertion.expected)
+    return assertion.expected
+
+
 def assertion_payload(assertion: Assertion) -> dict:
     """Assertion dump for the event log, with URL expectations sanitized."""
     data = assertion.model_dump()
-    if data.get("kind") == "url":
-        data["expected"] = sanitize_url(data.get("expected"))
+    data["expected"] = assertion_expected(assertion)
     return data
 
 
@@ -361,7 +367,7 @@ def perform(page, step: Action, project: Project, effects: BrowserEffects, log: 
         target={"before": before["target"], "after": after["target"]},
         assertions=[
             {"index": position, "kind": assertion.kind, "selector": assertion.selector,
-             "expected": assertion.expected,
+             "expected": assertion_expected(assertion),
              "before": before["assertions"][position - 1],
              "after": after["assertions"][position - 1]}
             for position, assertion in enumerate(step.assertions, 1)
