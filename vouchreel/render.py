@@ -30,14 +30,18 @@ READING_BASE_SECONDS = 1.0
 
 
 def ffmpeg_path() -> str:
-    configured = os.environ.get("DEMOFORGE_FFMPEG") or shutil.which("ffmpeg")
+    # VOUCHREEL_FFMPEG is the new name; DEMOFORGE_FFMPEG is kept as a
+    # backwards-compatible alias for existing environments.
+    configured = (os.environ.get("VOUCHREEL_FFMPEG")
+                  or os.environ.get("DEMOFORGE_FFMPEG")
+                  or shutil.which("ffmpeg"))
     if configured:
         return configured
     try:
         import imageio_ffmpeg
         return imageio_ffmpeg.get_ffmpeg_exe()
     except ImportError as error:
-        raise RuntimeError("FFmpeg not found. Install FFmpeg or demoforge[ffmpeg].") from error
+        raise RuntimeError("FFmpeg not found. Install FFmpeg or vouchreel[ffmpeg].") from error
 
 
 def run_ffmpeg(directory: Path, arguments: list[str], log: str = "ffmpeg.log") -> str:

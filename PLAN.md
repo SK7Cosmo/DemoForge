@@ -1,4 +1,4 @@
-# DemoForge implementation plan
+# Vouchreel implementation plan
 
 ## Completed
 

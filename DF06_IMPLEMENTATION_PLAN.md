@@ -28,7 +28,7 @@ measurements derived from `examples/workflow.yaml`; every such number is labelle
 
 ## 1. Executive summary
 
-DF-06 extends the existing DemoForge pipeline. It does not replace it. The six workstreams add
+DF-06 extends the existing Vouchreel pipeline. It does not replace it. The six workstreams add
 measurement, semantic outcome data, intra-scene camera motion, outcome-aware framing, pacing and
 narrative structure, and a second-application validation. Every new behaviour is opt-in through
 configuration; the current Relay output remains the default.
@@ -66,7 +66,7 @@ are introduced.
 
 ### 2.2 Derived baseline (from the authored workflow and current constants)
 
-These are computed from `examples/workflow.yaml` and the constants in `demoforge/render.py`
+These are computed from `examples/workflow.yaml` and the constants in `vouchreel/render.py`
 (`READING_BASE_SECONDS = 1.0`, `READING_SECONDS_PER_WORD = 0.3`). They are not re-measured because
 the generated artifacts are absent from this checkout. M1 replaces them with instrumented values.
 
@@ -116,7 +116,7 @@ YAML -> config.Project -> PlaywrightCapture -> events.jsonl (+ raw WebM)
 
 Relevant facts from the audit and code:
 
-- `demoforge/render.py` is 585 lines and mixes layout, typography, camera math, FFmpeg
+- `vouchreel/render.py` is 585 lines and mixes layout, typography, camera math, FFmpeg
   expressions, cards, diagnostics and process orchestration.
 - `camera_shots()` produces exactly one constant shot per scene. `camera_keyframes()` emits a hold
   at scene start, a cosine ramp, a hold between scenes, and a return to full frame at the end.
@@ -181,13 +181,13 @@ The composition stage is deliberately unchanged. All DF-06 work happens upstream
 
 | Component | Existing responsibility | Proposed DF-06 responsibility | Change |
 | --- | --- | --- | --- |
-| `demoforge/config.py` | Strict schema for branding, cards, actions, assertions, visuals, project | Add optional `capture`, `context_selector`, motion/easing/outcome/pacing fields and `Outcome` model | Additive, all defaulted |
-| `demoforge/events.py` | `Event` dataclass and append-only JSONL log with monotonic clock and `align()` | Unchanged data shape; document schema 2 and emit `capture_meta` through `EventLog` | No code change beyond constants/docs |
-| `demoforge/browser.py` | Launch, explore, actions, assertions, dialog-aware framing, capture orchestration | Add pre/post target and assertion descriptors, `outcome_captured`, `capture_meta`, auto pause, configurable context selector | Extended |
-| `demoforge/effects.py` | Shadow-DOM cursor, highlight, ripple; follows native modal | Use configurable context selector for top-layer sync; expose timing constants through options | Small |
-| `demoforge/interfaces.py` | `CaptureResult`, `CaptureProvider`, `Renderer`, `BrowserEffects` protocols | Unchanged | None |
-| `demoforge/render.py` | Scene extraction, layout, captions, camera math, cards, diagnostics, FFmpeg orchestration | Consume outcome data; plan camera segments; apply pacing/chapter/transition policy; diagnostics v2 | Extended; camera math may move to `demoforge/camera.py` |
-| `demoforge/cli.py` | `init`, `validate`, `explore`, `render`, `doctor` | Unchanged commands; report already copies the visual summary | None |
+| `vouchreel/config.py` | Strict schema for branding, cards, actions, assertions, visuals, project | Add optional `capture`, `context_selector`, motion/easing/outcome/pacing fields and `Outcome` model | Additive, all defaulted |
+| `vouchreel/events.py` | `Event` dataclass and append-only JSONL log with monotonic clock and `align()` | Unchanged data shape; document schema 2 and emit `capture_meta` through `EventLog` | No code change beyond constants/docs |
+| `vouchreel/browser.py` | Launch, explore, actions, assertions, dialog-aware framing, capture orchestration | Add pre/post target and assertion descriptors, `outcome_captured`, `capture_meta`, auto pause, configurable context selector | Extended |
+| `vouchreel/effects.py` | Shadow-DOM cursor, highlight, ripple; follows native modal | Use configurable context selector for top-layer sync; expose timing constants through options | Small |
+| `vouchreel/interfaces.py` | `CaptureResult`, `CaptureProvider`, `Renderer`, `BrowserEffects` protocols | Unchanged | None |
+| `vouchreel/render.py` | Scene extraction, layout, captions, camera math, cards, diagnostics, FFmpeg orchestration | Consume outcome data; plan camera segments; apply pacing/chapter/transition policy; diagnostics v2 | Extended; camera math may move to `vouchreel/camera.py` |
+| `vouchreel/cli.py` | `init`, `validate`, `explore`, `render`, `doctor` | Unchanged commands; report already copies the visual summary | None |
 | `tests/` | 33 tests across core and browser | Add contract, metrics, camera numeric, outcome, pacing, schema and FFmpeg-guarded tests | Extended |
 
 ### 3.5 Data-flow changes
@@ -238,7 +238,7 @@ The composition stage is deliberately unchanged. All DF-06 work happens upstream
 ### 3.6 Module layout
 
 No package restructuring. The only proposed extraction is moving the camera/framing/easing
-functions from `demoforge/render.py` into `demoforge/camera.py` at M3, with re-exports from
+functions from `vouchreel/render.py` into `vouchreel/camera.py` at M3, with re-exports from
 `render.py` for compatibility. The justification is in AD-011: the camera model becomes the most
 tested pure component and needs an independent numeric mirror. Diagnostics stays in `render.py`
 until it exceeds roughly 150 additional lines; then it may be extracted mechanically.
@@ -261,7 +261,7 @@ Schema 2 is additive.
   "step": null,
   "data": {
     "schema": 2,
-    "tool": "demoforge",
+    "tool": "vouchreel",
     "version": "0.1.0",
     "viewport": {"width": 1600, "height": 900},
     "context_selector": "dialog:modal"
@@ -387,7 +387,7 @@ overlay options).
 - Default `motion: hold`, `easing: cosine`, `outcome_framing: off`, `caption_hold: 0.75`,
   `chapter_repeat: every`, `caption_fade: 0`, numeric `pause`, `semantics: none` and
   `context_selector: dialog:modal` reproduce the current Relay output.
-- New YAML keys are rejected by older DemoForge versions because models are strict. This is
+- New YAML keys are rejected by older Vouchreel versions because models are strict. This is
   expected; the README documents the minimum version for DF-06 configuration.
 - No field is renamed or removed in schema 2.
 
@@ -412,10 +412,10 @@ dependencies.
 
 ### Workstream A - Visual instrumentation
 
-**Existing implementation.** `diagnose()` in `demoforge/render.py` reports per-scene duration,
+**Existing implementation.** `diagnose()` in `vouchreel/render.py` reports per-scene duration,
 camera frame/crop, target and frame visibility, caption fit, card fit, idle gaps and reading-pace
 warnings. `FFmpegRenderer.render()` writes `visual-report.json` and adds `caption_hold_seconds`.
-`demoforge/cli.py` copies the summary, warnings and notes into `report.json`. The report is
+`vouchreel/cli.py` copies the summary, warnings and notes into `report.json`. The report is
 advisory.
 
 **Proposed changes.** Extend `diagnose()` (and its summary) with these metrics. All are estimates
@@ -441,19 +441,19 @@ outcome_visibility     = per assertion: geometry_available, in_crop_at_start,
 ```
 
 `HIGHLIGHT_SECONDS` and `RIPPLE_SECONDS` move from hardcoded JavaScript literals into
-`demoforge/effects.py` Python constants passed through the overlay options, so diagnostics and the
+`vouchreel/effects.py` Python constants passed through the overlay options, so diagnostics and the
 overlay cannot drift.
 
 The report keeps every existing key. It adds `"schema": 2`, a `"metrics"` block per scene and
 totals in `"summary"`. Baseline Relay values are recorded to `docs/validation.md` (or an adjacent
 JSON artifact) in M1, using the instrumented run.
 
-**Affected files.** `demoforge/render.py` (diagnose and helpers), `demoforge/effects.py` (timing
+**Affected files.** `vouchreel/render.py` (diagnose and helpers), `vouchreel/effects.py` (timing
 constants), `tests/test_core.py` or new `tests/test_diagnostics.py`, `docs/architecture.md`.
 
 **Abstractions.** None required. Metric computation is a set of pure helpers over `Scene`,
 `CaptionPlan` and `CaptureResult`. If the added code exceeds roughly 150 lines, extract
-`demoforge/diagnostics.py` mechanically (AD-011).
+`vouchreel/diagnostics.py` mechanically (AD-011).
 
 **Backward compatibility.** A changes no render input: no scene, caption, camera expression or
 FFmpeg argument changes. `visual-report.json` gains keys; `report.json` copies the summary, so it
@@ -484,14 +484,14 @@ Depends on M0. Provides metrics for M4, M5 and M6.
 
 ### Workstream B - Semantic outcome capture
 
-**Existing implementation.** `perform()` in `demoforge/browser.py` waits for the target, scrolls
+**Existing implementation.** `perform()` in `vouchreel/browser.py` waits for the target, scrolls
 it into view, records its pre-action box and dialog-union frame in `story_start`, performs the
 action, emits `action_performed`, runs assertions and emits `assertion_passed` with the assertion
 model dump, waits for the pause and emits `story_end`. `framing()` unions the target with
 `dialog:modal`. Nothing is measured after the action.
 
 **Proposed changes.**
-1. Add `describe(page, selector, semantics, max_text) -> dict` in `demoforge/browser.py`.
+1. Add `describe(page, selector, semantics, max_text) -> dict` in `vouchreel/browser.py`.
    Best-effort, bounded (500 ms per selector), never raises into the step.
 2. At `story_start`, capture before descriptors for the target, each assertion selector, each
    `observe` selector and the context selector.
@@ -505,7 +505,7 @@ The descriptor is produced by a single `locator.evaluate` that returns tag, expl
 aria-label/label/placeholder, collapsed text, non-secret value and input type. Python truncates
 and masks. Geometry comes from `bounding_box()` so it matches the existing coordinate convention.
 
-**Affected files.** `demoforge/browser.py`, `demoforge/config.py`, `tests/test_browser.py`,
+**Affected files.** `vouchreel/browser.py`, `vouchreel/config.py`, `tests/test_browser.py`,
 `tests/test_core.py`, `docs/architecture.md`.
 
 **Abstractions.** No new class. Descriptors are plain dictionaries matching the JSONL schema. A
@@ -611,7 +611,7 @@ Easing functions over normalized progress `p`:
 Per-step `motion` and `easing` override `visuals.motion` and `visuals.easing`. Explicit motion
 always wins over `auto`.
 
-**Affected files.** `demoforge/render.py` (or new `demoforge/camera.py`), `demoforge/config.py`,
+**Affected files.** `vouchreel/render.py` (or new `vouchreel/camera.py`), `vouchreel/config.py`,
 new `tests/test_camera.py`, `tests/test_core.py`, `docs/architecture.md`.
 
 **Abstractions.** `CameraState` and `CameraSegment` are justified because three axes and an easing
@@ -686,7 +686,7 @@ pixel-verified, so an FFmpeg-guarded test is added in M8. Depends on M0. Require
 5. Diagnostics record outcome candidates, the selected target, reasons for rejection and framed
    seconds.
 
-**Affected files.** `demoforge/config.py` (`Outcome`), `demoforge/render.py` (scene enrichment,
+**Affected files.** `vouchreel/config.py` (`Outcome`), `vouchreel/render.py` (scene enrichment,
 selection, camera integration, diagnostics), `tests/test_core.py`, `docs/architecture.md`.
 
 **Abstractions.** `Outcome` is a Pydantic config model. Selection returns a plain descriptor plus
@@ -768,7 +768,7 @@ scenes with a selected outcome.
 - Outcome beats get a minimum post-reframe hold of 1.0 s when pacing allows; this is a camera
   constraint, not added video time.
 
-**Affected files.** `demoforge/config.py`, `demoforge/browser.py` (auto pause), `demoforge/render.py`, `tests/test_core.py`, `tests/test_browser.py`, `docs/architecture.md`.
+**Affected files.** `vouchreel/config.py`, `vouchreel/browser.py` (auto pause), `vouchreel/render.py`, `tests/test_core.py`, `tests/test_browser.py`, `docs/architecture.md`.
 
 **Abstractions.** A `Beat` dataclass (`kind`, `scene_index`, `chapter`) is justified because the
 policy and diagnostics both consume it and it has more than one field. No beat DSL is added.
@@ -819,7 +819,7 @@ time only when authored.
    framing on an asserted metric and a chapter grouping example.
 5. Document the remaining assumptions and what the second app proves or does not prove.
 
-**Affected files.** `demoforge/config.py`, `demoforge/browser.py`, `demoforge/effects.py`, new `examples/sample-workspace/index.html`, new `examples/workflow-workspace.yaml`, `tests/test_browser.py`, `docs/architecture.md`, `README.md`.
+**Affected files.** `vouchreel/config.py`, `vouchreel/browser.py`, `vouchreel/effects.py`, new `examples/sample-workspace/index.html`, new `examples/workflow-workspace.yaml`, `tests/test_browser.py`, `docs/architecture.md`, `README.md`.
 
 **Abstractions.** Only `context_selector`. The minimum for a second app is a way to describe the app's modal/context element; the rest is already configuration (URL, viewport, selectors, captions, branding, assertions, motion). Plugin discovery, entry points and MCP are explicitly out of scope.
 
@@ -830,7 +830,7 @@ time only when authored.
 - Browser test on the second sample: `framing()` with the custom selector unions the target with the custom modal.
 - Explore discovers the `role="tab"` widget.
 - A short capture of the second workflow passes its assertions and produces outcome descriptors.
-- A source test scans `demoforge/*.py` for "Relay" and "sample" and asserts none are imported or referenced.
+- A source test scans `vouchreel/*.py` for "Relay" and "sample" and asserts none are imported or referenced.
 
 **Acceptance criteria.**
 - The second application completes capture and render with its assertions passing.
@@ -864,7 +864,7 @@ context-selector change allowed to land with M2 if the browser files are already
 ### M1 - Workstream A: instrumentation and baseline
 
 - **Scope.** Add the metric suite and record the Relay baseline.
-- **Files affected.** `demoforge/render.py`, `demoforge/effects.py`, `tests/test_diagnostics.py`
+- **Files affected.** `vouchreel/render.py`, `vouchreel/effects.py`, `tests/test_diagnostics.py`
   (new) or `tests/test_core.py`, `docs/architecture.md`, `docs/validation.md` (baseline section).
 - **Implementation approach.** Add pure metric helpers and extend `diagnose()` and its summary.
   Move overlay timing constants into options. Run the Relay workflow once and record values.
@@ -875,7 +875,7 @@ context-selector change allowed to land with M2 if the browser files are already
 ### M2 - Workstream B: outcome and assertion geometry
 
 - **Scope.** Capture post-action, assertion and observed descriptors with schema 2.
-- **Files affected.** `demoforge/browser.py`, `demoforge/config.py`, `demoforge/events.py`
+- **Files affected.** `vouchreel/browser.py`, `vouchreel/config.py`, `vouchreel/events.py`
   (docs/constant only), `tests/test_browser.py`, `tests/test_core.py`, `docs/architecture.md`.
 - **Implementation approach.** Add `describe()`, before/after capture, `outcome_captured`,
   `capture_meta`, `CaptureOptions`, `Action.observe`.
@@ -886,8 +886,8 @@ context-selector change allowed to land with M2 if the browser files are already
 ### M3 - Workstream C: intra-scene camera motion
 
 - **Scope.** Segment model, five-plus motion kinds, per-segment easing, numeric tests.
-- **Files affected.** `demoforge/render.py` or new `demoforge/camera.py`,
-  `demoforge/config.py`, `tests/test_camera.py` (new), `tests/test_core.py`,
+- **Files affected.** `vouchreel/render.py` or new `vouchreel/camera.py`,
+  `vouchreel/config.py`, `tests/test_camera.py` (new), `tests/test_core.py`,
   `docs/architecture.md`.
 - **Implementation approach.** Build segments as the source of truth; project to existing point
   lists; keep `hold` as default; add the Python mirror. Extract camera math to `camera.py` with
@@ -899,7 +899,7 @@ context-selector change allowed to land with M2 if the browser files are already
 ### M4 - Workstream D: outcome-aware framing
 
 - **Scope.** Scene enrichment, outcome selection, reframe integration, outcome diagnostics.
-- **Files affected.** `demoforge/config.py`, `demoforge/render.py`, `tests/test_core.py`,
+- **Files affected.** `vouchreel/config.py`, `vouchreel/render.py`, `tests/test_core.py`,
   `docs/architecture.md`.
 - **Implementation approach.** Add `Outcome`; enrich scenes; implement the documented score and
   budget; emit reframe segments; record decisions.
@@ -911,7 +911,7 @@ context-selector change allowed to land with M2 if the browser files are already
 
 - **Scope.** Caption hold policy, static management, auto pause, caption fade, metrics-driven
   warnings.
-- **Files affected.** `demoforge/config.py`, `demoforge/browser.py`, `demoforge/render.py`,
+- **Files affected.** `vouchreel/config.py`, `vouchreel/browser.py`, `vouchreel/render.py`,
   `tests/test_core.py`, `tests/test_browser.py`.
 - **Implementation approach.** Share `reading_need`; extend `hold_scenes`; add the pause policy;
   add ASS fade. Defaults reproduce current behaviour.
@@ -923,7 +923,7 @@ context-selector change allowed to land with M2 if the browser files are already
 
 - **Scope.** Beat derivation, chapter grouping modes, easing/transition selection, outcome beat
   hold, `motion: auto` policy.
-- **Files affected.** `demoforge/config.py`, `demoforge/render.py`, `tests/test_core.py`.
+- **Files affected.** `vouchreel/config.py`, `vouchreel/render.py`, `tests/test_core.py`.
 - **Implementation approach.** Derive beats from enriched scenes; apply policy only when enabled;
   report applied decisions.
 - **Test plan.** Beat fixture, chapter modes, auto policy precedence, golden defaults.
@@ -933,7 +933,7 @@ context-selector change allowed to land with M2 if the browser files are already
 ### M7 - Workstream F: second-application validation
 
 - **Scope.** `context_selector`, second sample app and workflow, documented assumptions.
-- **Files affected.** `demoforge/config.py`, `demoforge/browser.py`, `demoforge/effects.py`,
+- **Files affected.** `vouchreel/config.py`, `vouchreel/browser.py`, `vouchreel/effects.py`,
   `examples/sample-workspace/index.html` (new), `examples/workflow-workspace.yaml` (new),
   `tests/test_browser.py`, `docs/architecture.md`, `README.md`.
 - **Implementation approach.** Implement the selector, build the sample, run explore, capture,
@@ -985,7 +985,7 @@ flowchart TD
 
 Parallelisable after M0: M1 and M2 (different primary files), then M3. M4 and M5 can overlap once
 M1-M3 land. Merge order should remain M0, M1, M2, M3, M4, M5, M6, M7, M8 to minimise conflicts in
-`demoforge/render.py` and `demoforge/config.py`.
+`vouchreel/render.py` and `vouchreel/config.py`.
 
 ---
 
@@ -1014,8 +1014,8 @@ M1-M3 land. Merge order should remain M0, M1, M2, M3, M4, M5, M6, M7, M8 to mini
 ```powershell
 python -m pytest -q
 python -m pytest -q tests/test_camera.py tests/test_contracts.py
-demoforge render examples/workflow.yaml --output output/df06-followup
-demoforge render examples/workflow-workspace.yaml --output output/df06-second-app
+vouchreel render examples/workflow.yaml --output output/df06-followup
+vouchreel render examples/workflow-workspace.yaml --output output/df06-second-app
 ```
 
 **Test data.** Synthetic `CaptureResult` factories with explicit events; the Relay capture's
@@ -1040,7 +1040,7 @@ installed Chrome; they already do today. The FFmpeg test is skipped when FFmpeg 
 | AC-5 | Camera model | Default hold identical; at least 5 motion kinds; numeric mirror and containment tests | `tests/test_camera.py` |
 | AC-6 | Outcome framing | At most 1 per step; budget respected; explicit override wins; at least 3 Relay outcomes with DF-06 settings | Fixture + Relay run |
 | AC-7 | Pacing | Zero reading warnings; caption blank at most 0.5 s; no scene below reading need; unnecessary seconds down at least 30% | Relay run + report |
-| AC-8 | Independence | Second app renders with assertions passing; no app names in `demoforge/` | M7 run |
+| AC-8 | Independence | Second app renders with assertions passing; no app names in `vouchreel/` | M7 run |
 | AC-9 | Quality gate | FFmpeg-guarded E2E passes where available; full suite green; no new dependency | M8 |
 | AC-10 | Documentation | `docs/architecture.md`, `docs/validation.md`, `README.md`, `PLAN.md` updated | Review |
 
@@ -1062,7 +1062,7 @@ Per-workstream criteria are in section 5.
 | Residual 1-3 frame event/footage offset makes reframes feel late | Medium | Medium | Conservative delays; no hard cuts at scene boundaries; manual frame review |
 | Browser tests are environment-dependent and flaky | Medium | High | Keep them minimal; all selection and camera logic tested without a browser; document Chrome requirement |
 | No generated artifacts in this checkout, so baseline claims cannot be re-verified | Medium | Certain | M1 regenerates the baseline and records it; this plan labels all derived numbers |
-| Older DemoForge rejects new YAML keys | Low | Medium | Document the minimum version; strict validation is intentional |
+| Older Vouchreel rejects new YAML keys | Low | Medium | Document the minimum version; strict validation is intentional |
 | Caption hold collides with the next chapter heading | Low | Medium | Cap at `next.start`; ASS overlap tests |
 | Transition variety harms readability | Medium | Low | Defaults off; reading-pace checks; manual review |
 | Second app exposes unsupported capabilities (iframes, shadow DOM, non-Chromium) | Medium | High | Choose a sample inside the supported envelope; document the rest as out of scope |
@@ -1112,6 +1112,6 @@ Open questions for approval:
    `chapter_repeat`, `caption_fade`, `context_selector`, `capture`).
 2. Approve the default outcome budget of four and the "one outcome per step" rule.
 3. Approve `pause: "auto"` semantics and the 8 s cap.
-4. Approve extracting camera mathematics to `demoforge/camera.py` at M3 if it improves testability.
+4. Approve extracting camera mathematics to `vouchreel/camera.py` at M3 if it improves testability.
 5. Approve the second sample application's shape (custom modal, tab widget, 1280x720).
 6. Confirm that strict diagnostics, callout drawing and CI remain deferred.

@@ -3,14 +3,26 @@ import json
 
 import pytest
 
-from demoforge.browser import (
+from vouchreel.browser import (
     PlaywrightCapture, check_assertion, describe, explore, framing, launch,
     sync_playwright,
 )
-from demoforge.config import Action, Assertion, load_project
+from vouchreel.config import Action, Assertion, load_project
+from vouchreel.outcomes import outcomes_from
 
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "workflow.yaml"
+
+
+def capture_steps(directory, actions, project=None):
+    """Capture the example project with a replacement workflow."""
+    project = project or load_project(EXAMPLE)
+    project.workflow = actions
+    return PlaywrightCapture().capture(project, directory)
+
+
+def events_of(result, kind):
+    return [event for event in result.events if event.kind == kind]
 
 
 def test_real_browser_exploration():
@@ -80,7 +92,7 @@ def test_modal_dialog_framing_is_configurable():
 
 
 def test_overlay_context_follows_native_dialog_only():
-    from demoforge.effects import DOMEffects
+    from vouchreel.effects import DOMEffects
 
     config = load_project(EXAMPLE)
     layer_parent = ("() => document.querySelector('div[aria-hidden=\"true\"]')"
@@ -95,10 +107,10 @@ def test_overlay_context_follows_native_dialog_only():
             page.set_content('<dialog id="native">native</dialog>'
                              '<div role="dialog" id="custom">custom</div>')
             page.evaluate("() => document.querySelector('#native').showModal()")
-            page.evaluate("() => window.__demoForgeEffects?.move(10, 10)")
+            page.evaluate("() => window.__vouchreelEffects?.move(10, 10)")
             assert page.evaluate(layer_parent) == "native"
             page.evaluate("() => document.querySelector('#native').close()")
-            page.evaluate("() => window.__demoForgeEffects?.move(10, 10)")
+            page.evaluate("() => window.__vouchreelEffects?.move(10, 10)")
             assert page.evaluate(layer_parent) == "root"
 
             # A non-dialog context never receives the overlay (it may clip it).
@@ -108,7 +120,7 @@ def test_overlay_context_follows_native_dialog_only():
             DOMEffects().install(custom, config)
             page = custom.new_page()
             page.set_content('<div role="dialog" id="custom">custom</div>')
-            page.evaluate("() => window.__demoForgeEffects?.move(10, 10)")
+            page.evaluate("() => window.__vouchreelEffects?.move(10, 10)")
             assert page.evaluate(layer_parent) == "root"
         finally:
             browser.close()
@@ -249,7 +261,7 @@ def test_capture_emits_capture_meta_and_step_scoped_outcome(tmp_path):
     assert kinds[0] == "capture_meta"
     meta = events[0]
     assert meta.step is None
-    assert meta.data == {"schema": 2, "tool": "demoforge", "version": "0.1.0",
+    assert meta.data == {"schema": 2, "tool": "vouchreel", "version": "0.1.0",
                          "viewport": {"width": 1600, "height": 900},
                          "context_selector": "dialog:modal"}
     assert kinds.index("capture_meta") < kinds.index("navigation")
@@ -310,3 +322,164 @@ def test_capture_failure_emits_diagnostics(tmp_path):
     assert events[-1]["step"] == 1
     assert not any(event["kind"] == "step_passed" for event in events)
     assert (tmp_path / "failure.png").exists()
+
+
+# ---------------------------------------------------------------------------
+# DF-06 M02.2: successful-step semantic outcomes
+# ---------------------------------------------------------------------------
+
+def test_successful_step_emits_verified_semantic_outcome(tmp_path):
+    result = capture_steps(tmp_path, [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="text", selector="#total", expected="5")],
+    )])
+    assertion = events_of(result, "assertion_passed")[0]
+    assert assertion.data["id"] == "step-1-a1"
+    assert assertion.data["status"] == "passed"
+    assert assertion.data["reason"] == "expectation_met"
+    assert isinstance(assertion.data["duration_ms"], (int, float))
+    assert assertion.data["duration_ms"] >= 0
+    # The pre-existing assertion and target payloads are untouched.
+    assert assertion.data["assertion"]["kind"] == "text"
+    assert assertion.data["assertion"]["expected"] == "5"
+    assert assertion.data["target"]["selector"] == "#total"
+
+    outcome = events_of(result, "outcome_captured")[0]
+    assert outcome.data["outcome_id"] == "step-1"
+    assert outcome.data["phase"] == "completed"
+    assert outcome.data["assertions"][0]["id"] == "step-1-a1"
+    assert outcome.data["assertions"][0]["status"] == "passed"
+
+    concluded = events_of(result, "outcome_concluded")
+    assert len(concluded) == 1
+    data = concluded[0].data
+    assert data["step"] == 1
+    assert (data["status"], data["reason"]) == ("verified", "all_assertions_passed")
+    assert data["assertions"] == [
+        {"id": "step-1-a1", "status": "passed", "kind": "text", "selector": "#total"}]
+    assert data["verified_claims"] == [
+        {"id": "step-1-a1", "kind": "text", "selector": "#total"}]
+    assert data["contradictions"] == [] and data["warnings"] == []
+
+
+def test_multiple_assertions_get_deterministic_ids(tmp_path):
+    action = Action(action="wait", pause=0, assertions=[
+        Assertion(kind="text", selector="#total", expected="5"),
+        Assertion(kind="visible", selector="#progress"),
+    ])
+    first = capture_steps(tmp_path / "first", [action])
+    second = capture_steps(tmp_path / "second", [action])
+    ids = [event.data["id"] for event in events_of(first, "assertion_passed")]
+    assert ids == ["step-1-a1", "step-1-a2"]
+    assert ids == [event.data["id"] for event in events_of(second, "assertion_passed")]
+
+    data = events_of(first, "outcome_concluded")[0].data
+    assert data["status"] == "verified"
+    assert [record["id"] for record in data["assertions"]] == ids
+    assert [claim["id"] for claim in data["verified_claims"]] == ids
+
+
+def test_step_without_assertions_is_observed(tmp_path):
+    result = capture_steps(tmp_path, [Action(action="wait", selector="#total", pause=0)])
+    data = events_of(result, "outcome_concluded")[0].data
+    assert (data["status"], data["reason"]) == ("observed", "no_assertions")
+    assert data["assertions"] == [] and data["verified_claims"] == []
+    assert data["unverified_changes"] == []
+    assert data["stability"] == {"status": "stable", "changed": []}
+
+
+def test_changed_descriptor_without_assertion_stays_unverified(tmp_path):
+    project = load_project(EXAMPLE)
+    project.capture.semantics = "text"
+    result = capture_steps(tmp_path, [
+        Action(action="type", selector="#search", text="brand", pause=0)
+    ], project)
+    data = events_of(result, "outcome_concluded")[0].data
+    # A descriptor change never manufactures a business-level success.
+    assert (data["status"], data["reason"]) == ("observed", "no_assertions")
+    assert data["verified_claims"] == []
+    assert {"selector": "#search", "field": "value",
+            "before": None, "after": "brand"} in data["unverified_changes"]
+    assert data["stability"]["status"] == "unstable"
+
+
+def test_outcome_evidence_is_grounded_and_relative(tmp_path):
+    result = capture_steps(tmp_path, [Action(
+        action="wait", selector="#total", pause=0, keyframe=True,
+        assertions=[Assertion(kind="text", selector="#total", expected="5")],
+    )])
+    captured = events_of(result, "outcome_captured")[0].data
+    evidence = events_of(result, "outcome_concluded")[0].data["evidence"]
+    assert evidence["observation"] == "outcome_captured"
+    assert evidence["url"] == captured["url"]
+    assert evidence["assertions"] == ["step-1-a1"]
+    assert evidence["keyframe"] == "keyframes/step-01.png"
+    assert not Path(evidence["keyframe"]).is_absolute()
+    assert (tmp_path / evidence["keyframe"]).exists()
+
+
+def test_outcome_events_keep_url_secrets_sanitized(tmp_path):
+    project = load_project(EXAMPLE)
+    project.url = (f"{project.url}?access_token=outcome-secret"
+                   "#outcome-fragment")
+    result = capture_steps(tmp_path, [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="url", expected=project.url)],
+    )], project)
+    text = (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+    for secret in ("outcome-secret", "outcome-fragment"):
+        assert secret not in text
+
+    passed = events_of(result, "assertion_passed")[0].data
+    assert passed["assertion"]["expected"].endswith("?<redacted>#<redacted>")
+    concluded = events_of(result, "outcome_concluded")[0].data
+    assert concluded["evidence"]["url"]["before"].endswith("?<redacted>#<redacted>")
+    assert concluded["evidence"]["url"]["after"].endswith("?<redacted>#<redacted>")
+
+
+def test_successful_event_ordering_is_preserved(tmp_path):
+    result = capture_steps(tmp_path, [Action(
+        action="wait", selector="#total", pause=0, keyframe=True,
+        assertions=[Assertion(kind="text", selector="#total", expected="5")],
+    )])
+    kinds = [event.kind for event in result.events]
+    lifecycle = ["step_started", "story_start", "action_performed", "assertion_passed",
+                 "outcome_captured", "outcome_concluded", "story_end", "step_passed"]
+    positions = [kinds.index(kind) for kind in lifecycle]
+    assert positions == sorted(positions)
+    assert kinds.index("outcome_concluded") < kinds.index("step_passed")
+
+
+def test_exactly_one_conclusion_per_successful_step(tmp_path):
+    result = capture_steps(tmp_path, [
+        Action(action="wait", selector="#total", pause=0,
+               assertions=[Assertion(kind="text", selector="#total", expected="5")]),
+        Action(action="wait", selector="#progress", pause=0),
+    ])
+    concluded = events_of(result, "outcome_concluded")
+    assert [event.step for event in concluded] == [1, 2]
+    assert [event.data["status"] for event in concluded] == ["verified", "observed"]
+    assert len(events_of(result, "step_passed")) == 2
+    assert [outcome["step"] for outcome in outcomes_from(result.events)] == [1, 2]
+
+
+def test_outcome_captured_preserves_existing_fields(tmp_path):
+    result = capture_steps(tmp_path, [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="text", selector="#total", expected="5")],
+        observe=["#progress"],
+    )])
+    data = events_of(result, "outcome_captured")[0].data
+    assert {"target", "assertions", "observed", "context", "url",
+            "outcome_id", "phase"} <= set(data)
+    assert data["target"] == {"before": None, "after": None}
+    record = data["assertions"][0]
+    assert {"index", "kind", "selector", "expected", "before", "after",
+            "id", "status"} <= set(record)
+    assert record["index"] == 1 and record["kind"] == "text"
+    assert record["selector"] == "#total" and record["expected"] == "5"
+    assert record["before"]["selector"] == "#total"
+    assert record["after"]["present"] is True
+    assert data["observed"][0]["selector"] == "#progress"
+    assert data["context"]["before"]["selector"] == "dialog:modal"
+    assert data["url"]["before"] == data["url"]["after"]

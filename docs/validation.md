@@ -11,10 +11,10 @@ The repository was clean on `main` with the DF-01–05 baseline and the `v0.1.0`
 Executed against the unmodified baseline:
 
 - `python -m pytest -q`: 13 passed in 18.56 s.
-- `demoforge doctor --project examples/workflow.yaml`: Chromium 159.0.8154.108 launched; FFmpeg 9.0.2 reported.
-- `demoforge validate examples/workflow.yaml`: valid, 11 workflow steps.
-- `demoforge explore examples/workflow.yaml --output output/exploration-df06.json`: 16 interactive elements discovered.
-- `demoforge render examples/workflow.yaml --output output/df06-baseline-repro`: 75.73 s (the report documents 75.53 s), 1920×1080, 30 FPS, 11 steps, 10 assertions, full decode passed, 2,326,839 bytes.
+- `vouchreel doctor --project examples/workflow.yaml`: Chromium 159.0.8154.108 launched; FFmpeg 9.0.2 reported.
+- `vouchreel validate examples/workflow.yaml`: valid, 11 workflow steps.
+- `vouchreel explore examples/workflow.yaml --output output/exploration-df06.json`: 16 interactive elements discovered.
+- `vouchreel render examples/workflow.yaml --output output/df06-baseline-repro`: 75.73 s (the report documents 75.53 s), 1920×1080, 30 FPS, 11 steps, 10 assertions, full decode passed, 2,326,839 bytes.
 
 Reproducible baseline defects, each observed rather than assumed:
 
@@ -82,7 +82,7 @@ Frames were extracted and inspected as images. The final file was decoded in ful
 
 - `git status`, `git branch -a`, `git remote -v`, `git log`, `git tag -l`
 - `python -m pytest -q` (baseline and final)
-- `demoforge doctor`, `demoforge validate`, `demoforge explore`, `demoforge render`
+- `vouchreel doctor`, `vouchreel validate`, `vouchreel explore`, `vouchreel render`
 - Independent `ffmpeg -i` and `ffmpeg -v error -i ... -f null -` checks on the final MP4
 - Scene-change detection and frame extraction on the raw WebM recordings for synchronization measurement
 - `output/sync_probe.py` and `output/sync_probe2.py` controlled clock probes
@@ -120,16 +120,16 @@ Frames were extracted and inspected as images. The final file was decoded in ful
 | Final file size | 2,407,937 bytes |
 | Automated tests | 13 passed |
 
-The actual browser capture ran for 63.531 seconds, followed by composition with two six-second branded cards. The sample's URL points to a local HTML application. Playwright recorded a continuous WebM in the raw output directory through the real browser recording API. The finished MP4 was generated using DemoForge's reusable capture and renderer providers.
+The actual browser capture ran for 63.531 seconds, followed by composition with two six-second branded cards. The sample's URL points to a local HTML application. Playwright recorded a continuous WebM in the raw output directory through the real browser recording API. The finished MP4 was generated using Vouchreel's reusable capture and renderer providers.
 
 ### Commands executed
 
-- `python -m pip install -e ".[ffmpeg,test]"` completed, creating an installed DemoForge 0.1.0 package and CLI.
-- `demoforge doctor --project examples/workflow.yaml` (using the equivalent Python module entry point) launched Chromium 159.0.8154.108 and reported FFmpeg 9.0.2.
-- `demoforge validate examples/workflow.yaml` passed and reported 11 configured steps on the final workflow.
-- `demoforge explore examples/workflow.yaml --output output/exploration.json` discovered 16 interactive DOM elements and exported the accessibility snapshot.
-- `demoforge init --path output/starter.yaml` created a starter workflow, which passed validation.
-- `python -m demoforge render examples/workflow.yaml --output output/final` exited successfully and produced the final report.
+- `python -m pip install -e ".[ffmpeg,test]"` completed, creating an installed Vouchreel 0.1.0 package and CLI.
+- `vouchreel doctor --project examples/workflow.yaml` (using the equivalent Python module entry point) launched Chromium 159.0.8154.108 and reported FFmpeg 9.0.2.
+- `vouchreel validate examples/workflow.yaml` passed and reported 11 configured steps on the final workflow.
+- `vouchreel explore examples/workflow.yaml --output output/exploration.json` discovered 16 interactive DOM elements and exported the accessibility snapshot.
+- `vouchreel init --path output/starter.yaml` created a starter workflow, which passed validation.
+- `python -m vouchreel render examples/workflow.yaml --output output/final` exited successfully and produced the final report.
 - `python -m pytest -q` reported `13 passed in 55.10s`. Tests include field validation, event logging, subtitle timestamps, zoom expressions, real browser exploration, assertion failure, and capture failure diagnostics.
 
 ### Demonstrated product story

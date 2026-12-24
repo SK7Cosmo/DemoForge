@@ -1,6 +1,6 @@
 # Architecture
 
-DemoForge has four independent layers.
+Vouchreel has four independent layers.
 
 1. **Configuration**. Pydantic models validate the declarative project and workflow loaded from YAML. Relative project URLs and branding files resolve against the configuration file. Visual options cover the cursor, click ripple, highlight, camera margin and minimum framing, zoom easing and the maximum caption lines.
 2. **Browser execution**. Playwright owns browser/context lifetimes, navigation, actions, assertions and accessibility inspection. Structured events record successful and failed execution, action timestamps, the coordinates of targeted elements and, when the configured context layer is open, the union of the target and context bounds. The event clock is aligned with the first painted page, because the recorder timeline starts there. Capturing uses Playwright's continuous browser video recording. Schema-2 instrumentation adds a `capture_meta` marker and privacy-bounded element descriptors around each step (see *Capture instrumentation and privacy*).
@@ -55,6 +55,28 @@ URLs written to the event log are sanitized consistently: `navigation`, `step_pa
 Instrumentation points: a pre-action snapshot of the target, assertion selectors, `observe` selectors, context and URL; an `assertion_passed` target descriptor immediately after each assertion is evaluated; and a post-assertion snapshot emitted as `outcome_captured` with before/after descriptors for the same selectors plus URL state. Descriptor gathering is time-bounded (500 ms per operation) and best effort: detached elements, invalid selectors and timeouts degrade to an absent descriptor instead of failing the step.
 
 Privacy limits are deliberate and documented honestly: no page HTML, DOM tree, cookies, storage or network data is collected; truncation bounds exposure but is not anonymisation, and a truncated secret is still a leak; URL sanitization removes query, fragment and credentials but not sensitive path content; free-form browser error text is best-effort URL-scrubbed, not otherwise rewritten; captions, selectors and application labels are authored or application content; and enabling `text` or `labels` on a page with sensitive material that the heuristic does not recognise remains the author's responsibility. The event log is written to disk by design.
+
+## Outcome domain
+
+`vouchreel/outcomes.py` is the browser-independent outcome domain. It works on JSON-native dictionaries produced by the capture layer and defines closed vocabularies: outcome statuses `verified`, `failed`, `inconclusive`, `observed`; assertion statuses `passed`, `failed`, `error`, `not_evaluated`; and two reason vocabularies. Outcome reasons are `no_assertions`, `all_assertions_passed`, `assertion_failed`, `assertion_error`, `target_missing`, `page_unavailable`, `capture_aborted`. Assertion reasons are `expectation_met`, `expectation_not_met`, `invalid_selector`, `page_unavailable`, `target_detached`, `descriptor_unavailable`, `capture_aborted`. The two stay distinct except for `page_unavailable` and `capture_aborted`, which apply at both levels. Assertion IDs are deterministic and unique within a capture: `step-{step}-a{position}`.
+
+Outcome derivation follows this truth table:
+
+| Condition | Outcome |
+|---|---|
+| No assertions, step completed | `observed` |
+| All evaluated assertions passed | `verified` |
+| At least one assertion failed | `failed` |
+| No definitive failure, at least one evaluation error | `inconclusive` |
+| Capture aborted before evaluation | `inconclusive` |
+
+A definitive failure takes precedence over evaluation errors, and an abort is only decisive when nothing failed. Assertions that were not evaluated can never produce `verified`. An assertion timeout is classified as `failed` by the browser integration when it is evaluated.
+
+A conclusion records the step, status, reason, assertion summaries, `verified_claims` (only passed assertions, referenced by ID), `unverified_changes`, `contradictions`, `warnings` and `stability`. `changed_fields(before, after)` compares two descriptors field by field in canonical order and reports only changes: a change never implies success or failure. A descriptor change is unverified unless a passed assertion with the same selector can vouch for that field. Stability is `stable`, `unstable` or `unknown`; one-sided observations stay unknown rather than being inferred.
+
+Replay is plain serialization: `read_events(path)` reconstructs `Event` objects from a UTF-8 JSONL log with ordering and payloads preserved, raising a clear error for malformed records, and `outcomes_from(events)` extracts `outcome_concluded` payloads in order, ignoring unrelated and unknown kinds so historical logs without conclusions replay as an empty list.
+
+Privacy stays layered: the capture layer owns sanitization of URLs, descriptors and assertion expectations. The outcome domain never reads page content, carries no expectation of its own, and never persists raw exception text; it only references already-sanitized assertion records by ID.
 
 ## Camera model
 

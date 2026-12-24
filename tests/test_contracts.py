@@ -1,4 +1,4 @@
-"""Golden contracts for the existing DemoForge rendering behaviour (DF-06 M0).
+"""Golden contracts for the existing Vouchreel rendering behaviour (DF-06 M0).
 
 These tests freeze the current implementation so later DF-06 milestones can
 prove that default output is unchanged. Goldens are readable strings stored in
@@ -17,10 +17,10 @@ Determinism notes:
 import json
 from pathlib import Path
 
-from demoforge.config import Action, Branding, Card, Project, Visuals
-from demoforge.events import Event, EventLog
-from demoforge.interfaces import CaptureResult
-from demoforge.render import (
+from vouchreel.config import Action, Branding, Card, Project, Visuals
+from vouchreel.events import Event, EventLog
+from vouchreel.interfaces import CaptureResult
+from vouchreel.render import (
     FPS, HEIGHT, HOLD_LIMIT, READING_BASE_SECONDS, READING_SECONDS_PER_WORD, WIDTH,
     Scene, camera_keyframes, diagnose, export_subtitles, framing_box, hold_scenes,
     scenes_from, timestamp, zoom_expressions,
@@ -405,7 +405,7 @@ def test_schema1_event_fixture_still_extracts_scenes():
 
 
 def test_event_log_jsonl_envelope_contract(tmp_path, monkeypatch):
-    monkeypatch.setattr("demoforge.events.time", FrozenClock([100.0, 100.5, 101.25, 102.0]))
+    monkeypatch.setattr("vouchreel.events.time", FrozenClock([100.0, 100.5, 101.25, 102.0]))
     log = EventLog(tmp_path / "events.jsonl")
     log.emit("step_started", 1, action="click")
     log.align()
@@ -434,7 +434,7 @@ def test_configuration_defaults_are_frozen():
         "assertions": [], "keyframe": False, "observe": [],
     }
     assert Branding().model_dump() == {
-        "name": "DemoForge", "accent": "#40D6A4", "background": "#101C2B",
+        "name": "Vouchreel", "accent": "#40D6A4", "background": "#101C2B",
         "foreground": "#FFFFFF", "font": "Arial", "font_file": None,
     }
     assert Card(title="Title", subtitle="Subtitle").duration == 5

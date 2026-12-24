@@ -11,7 +11,7 @@ class StrictModel(BaseModel):
 
 
 class Branding(StrictModel):
-    name: str = "DemoForge"
+    name: str = "Vouchreel"
     accent: str = Field(default="#40D6A4", pattern=r"^#[0-9a-fA-F]{6}$")
     background: str = Field(default="#101C2B", pattern=r"^#[0-9a-fA-F]{6}$")
     foreground: str = Field(default="#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
