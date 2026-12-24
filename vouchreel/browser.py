@@ -595,9 +595,16 @@ def _complete_step(run: _StepRun, log: EventLog) -> None:
         log.emit("outcome_captured", index, **_outcome_captured_data(
             index, step, before, after, run.records, phase))
     probe_before, probe_after = _conclusion_descriptors(step, before, after)
+    # A generic execution error (action/target failure not explained by a
+    # closed page or a missing target) must not allow a ``verified``
+    # conclusion. Page-unavailable and target-missing stay more specific.
+    execution_failed = (run.error is not None
+                        and not run.page_unavailable
+                        and not run.target_missing)
     concluded = conclusion(
         index, run.records, before=probe_before, after=probe_after,
-        aborted=run.aborted, target_missing=run.target_missing,
+        aborted=run.aborted, execution_failed=execution_failed,
+        target_missing=run.target_missing,
         page_unavailable=run.page_unavailable,
     )
     if run.story_started:

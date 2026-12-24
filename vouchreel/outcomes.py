@@ -143,13 +143,16 @@ def assertion_result(step: int, position: int, status: str, **fields) -> dict:
 
 
 def outcome_reason(assertions=(), aborted: bool = False,
+                   execution_failed: bool = False,
                    target_missing: bool = False,
                    page_unavailable: bool = False) -> str:
     """Derive the closed reason for a step outcome.
 
     Failed assertions take precedence over evaluation problems, which take
     precedence over incomplete evaluation. An abort is only decisive when no
-    assertion definitively failed.
+    assertion definitively failed. A generic execution error prevents a
+    ``verified`` conclusion, but it is less specific than a page-unavailable or
+    target-missing condition, so those are reported first when they apply.
     """
     statuses = [_record(assertion)["status"] for assertion in assertions]
     if "failed" in statuses:
@@ -162,6 +165,11 @@ def outcome_reason(assertions=(), aborted: bool = False,
         return "assertion_error"
     if target_missing:
         return "target_missing"
+    if execution_failed:
+        # The step did not execute cleanly, so it cannot be verified or
+        # observed. Report it with the existing vocabulary rather than
+        # inventing a new reason.
+        return "capture_aborted"
     if not statuses:
         return "no_assertions"
     if all(status == "passed" for status in statuses):
@@ -172,11 +180,12 @@ def outcome_reason(assertions=(), aborted: bool = False,
 
 
 def outcome_status(assertions=(), aborted: bool = False,
+                   execution_failed: bool = False,
                    target_missing: bool = False,
                    page_unavailable: bool = False) -> str:
     """Derive the outcome status from the truth table."""
-    return REASON_STATUS[outcome_reason(assertions, aborted, target_missing,
-                                       page_unavailable)]
+    return REASON_STATUS[outcome_reason(assertions, aborted, execution_failed,
+                                       target_missing, page_unavailable)]
 
 
 def assertion_status(reason: str) -> str:
@@ -263,6 +272,7 @@ def stability(before: dict | None, after: dict | None) -> dict:
 
 def conclusion(step: int | None, assertions=(), before: dict | None = None,
                after: dict | None = None, aborted: bool = False,
+               execution_failed: bool = False,
                target_missing: bool = False, page_unavailable: bool = False,
                warnings=(), contradictions=()) -> dict:
     """Build a JSON-native outcome conclusion for one step.
@@ -276,8 +286,10 @@ def conclusion(step: int | None, assertions=(), before: dict | None = None,
     records = [_record(assertion) for assertion in assertions]
     return {
         "step": step,
-        "status": outcome_status(records, aborted, target_missing, page_unavailable),
-        "reason": outcome_reason(records, aborted, target_missing, page_unavailable),
+        "status": outcome_status(records, aborted, execution_failed,
+                                 target_missing, page_unavailable),
+        "reason": outcome_reason(records, aborted, execution_failed,
+                                 target_missing, page_unavailable),
         "assertions": [
             {"id": record.get("id"), "status": record["status"],
              "kind": record.get("kind"), "selector": record.get("selector")}

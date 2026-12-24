@@ -5,11 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from vouchreel.browser import PlaywrightCapture, evaluate_assertion, perform
+from vouchreel.browser import PlaywrightCapture, evaluate_assertion, perform, _StepRun, _complete_step
 from vouchreel.config import Action, Assertion, load_project
 from vouchreel.effects import DOMEffects
 from vouchreel.events import EventLog, read_events
-from vouchreel.outcomes import outcomes_from
+from vouchreel.outcomes import (
+    assertion_result, conclusion, outcome_reason, outcome_status, outcomes_from,
+)
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "workflow.yaml"
 
@@ -460,3 +462,126 @@ def test_failure_path_outcome_captured_includes_target_before_and_after(tmp_path
     assert data["target"]["after"]["selector"] == "#total"
     assert data["target"]["before"]["present"] is True
     assert data["target"]["after"]["present"] is True
+
+
+# ---------------------------------------------------------------------------
+# M2.4 Slice 1A: execution-state reconciliation
+#
+# A failed execution must never conclude ``verified``. These tests pin the
+# mapping of an execution error onto the existing outcome vocabulary.
+# ---------------------------------------------------------------------------
+
+def test_execution_error_prevents_verified_conclusion():
+    """All assertions passed but execution failed: inconclusive, never verified."""
+    assertions = [assertion_result(1, 1, "passed", kind="text", selector="#total")]
+    assert (outcome_status(assertions, execution_failed=True),
+            outcome_reason(assertions, execution_failed=True)) == (
+                "inconclusive", "capture_aborted")
+
+
+def test_execution_error_with_some_passed_assertions():
+    """One passed and one not evaluated, execution failed: inconclusive, never verified."""
+    assertions = [
+        assertion_result(1, 1, "passed", kind="text", selector="#total"),
+        assertion_result(1, 2, "not_evaluated", kind="visible", selector="#progress"),
+    ]
+    assert (outcome_status(assertions, execution_failed=True),
+            outcome_reason(assertions, execution_failed=True)) == (
+                "inconclusive", "capture_aborted")
+
+
+def test_execution_error_does_not_override_failed_assertion():
+    """A definitive assertion failure still wins over an execution error."""
+    assertions = [assertion_result(1, 1, "failed", kind="text", selector="#total")]
+    assert (outcome_status(assertions, execution_failed=True),
+            outcome_reason(assertions, execution_failed=True)) == (
+                "failed", "assertion_failed")
+
+
+def test_execution_error_with_page_unavailable_stays_page_unavailable():
+    """Page unavailable is more specific than a generic execution error."""
+    assert (outcome_status([], execution_failed=True, page_unavailable=True),
+            outcome_reason([], execution_failed=True, page_unavailable=True)) == (
+                "inconclusive", "page_unavailable")
+
+
+def test_execution_error_with_target_missing_stays_target_missing():
+    """Target missing is more specific than a generic execution error."""
+    assert (outcome_status([], execution_failed=True, target_missing=True),
+            outcome_reason([], execution_failed=True, target_missing=True)) == (
+                "inconclusive", "target_missing")
+
+
+def test_execution_error_no_assertions_is_not_observed():
+    """No assertions and execution failed: inconclusive, not observed."""
+    assert (outcome_status([], execution_failed=True),
+            outcome_reason([], execution_failed=True)) == (
+                "inconclusive", "capture_aborted")
+
+
+def test_conclusion_carries_execution_failed_through():
+    """conclusion() reflects execution_failed in status and reason."""
+    assertions = [assertion_result(1, 1, "passed", kind="text", selector="#total")]
+    result = conclusion(1, assertions, execution_failed=True)
+    assert result["step"] == 1
+    assert result["status"] == "inconclusive"
+    assert result["reason"] == "capture_aborted"
+    # The passed assertion is still a verified claim; only the step-level
+    # conclusion is inconclusive because execution did not complete cleanly.
+    assert result["verified_claims"] == [
+        {"id": "step-1-a1", "kind": "text", "selector": "#total"},
+    ]
+
+
+def test_complete_step_execution_error_after_passed_assertions(tmp_path):
+    """_complete_step with passed assertions + execution error does not conclude verified."""
+    step = Action(action="wait", pause=0,
+                  assertions=[Assertion(kind="text", selector="#total", expected="5")])
+    run = _StepRun(1, step)
+    run.records = [assertion_result(1, 1, "passed", kind="text", selector="#total")]
+    run.error = RuntimeError("action failed")
+    run.story_started = True
+    run.before = {
+        "target": None, "assertions": [None], "observed": [], "context": None, "url": None,
+    }
+    run.after = {
+        "target": None, "assertions": [None], "observed": [], "context": None, "url": None,
+    }
+    log = EventLog(tmp_path / "events.jsonl")
+    _complete_step(run, log)
+    concluded = [e for e in log.events if e.kind == "outcome_concluded"]
+    assert len(concluded) == 1
+    assert concluded[0].data["status"] == "inconclusive"
+    assert concluded[0].data["reason"] == "capture_aborted"
+    captured = [e for e in log.events if e.kind == "outcome_captured"]
+    assert len(captured) == 1
+    assert captured[0].data["phase"] == "failed"
+
+
+def test_action_time_exception_after_target_resolved_is_inconclusive(tmp_path):
+    """Action fails after the target resolved: execution error -> inconclusive, never verified.
+
+    Step 1 opens the task dialog. Step 2 resolves the visible ``#task-owner``
+    select but the requested option does not exist, so the action raises after
+    the target was already observable (not target_missing, not page_unavailable).
+    """
+    project = load_example_project()
+    project.timeout_ms = 1500
+    project.workflow = [
+        Action(action="click", selector="#new-task", pause=0),
+        Action(action="select", selector="#task-owner", text="NotAnOption", pause=0,
+               assertions=[Assertion(kind="visible", selector="#total")]),
+    ]
+    with pytest.raises(Exception):
+        PlaywrightCapture().capture(project, tmp_path)
+    events = read_event_log(tmp_path)
+    concluded = find(events, "outcome_concluded")[1]["data"]
+    assert concluded["status"] == "inconclusive"
+    assert concluded["reason"] == "capture_aborted"
+    assert concluded["status"] != "verified"
+    assert [e["step"] for e in find(events, "outcome_concluded")] == [1, 2]
+    # Step 1 passed; step 2 failed, so it has no step_passed and ends in
+    # step_failed.
+    step2_events = [e for e in events if e["step"] == 2]
+    assert not any(e["kind"] == "step_passed" for e in step2_events)
+    assert any(e["kind"] == "step_failed" for e in step2_events)
