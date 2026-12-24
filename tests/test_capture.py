@@ -10,15 +10,15 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from demoforge.browser import (
+from vouchreel.browser import (
     assertion_expected, assertion_payload, capture_metadata, clip_text, describe,
     descriptor, descriptor_value, sanitize_text, sanitize_url,
     sensitive_autocomplete, sensitive_field, snapshot,
 )
-from demoforge.config import Action, Assertion, CaptureOptions, load_project
-from demoforge.events import Event
-from demoforge.interfaces import CaptureResult
-from demoforge.render import scenes_from
+from vouchreel.config import Action, Assertion, CaptureOptions, load_project
+from vouchreel.events import Event
+from vouchreel.interfaces import CaptureResult
+from vouchreel.render import scenes_from
 
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "workflow.yaml"
@@ -192,7 +192,7 @@ def test_capture_metadata_structure():
     project = load_project(EXAMPLE)
     meta = capture_metadata(project)
     assert meta == {
-        "schema": 2, "tool": "demoforge", "version": "0.1.0",
+        "schema": 2, "tool": "vouchreel", "version": "0.1.0",
         "viewport": {"width": 1600, "height": 900},
         "context_selector": "dialog:modal",
     }

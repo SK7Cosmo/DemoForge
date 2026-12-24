@@ -1,6 +1,6 @@
 # Architecture
 
-DemoForge has four independent layers.
+Vouchreel has four independent layers.
 
 1. **Configuration**. Pydantic models validate the declarative project and workflow loaded from YAML. Relative project URLs and branding files resolve against the configuration file. Visual options cover the cursor, click ripple, highlight, camera margin and minimum framing, zoom easing and the maximum caption lines.
 2. **Browser execution**. Playwright owns browser/context lifetimes, navigation, actions, assertions and accessibility inspection. Structured events record successful and failed execution, action timestamps, the coordinates of targeted elements and, when the configured context layer is open, the union of the target and context bounds. The event clock is aligned with the first painted page, because the recorder timeline starts there. Capturing uses Playwright's continuous browser video recording. Schema-2 instrumentation adds a `capture_meta` marker and privacy-bounded element descriptors around each step (see *Capture instrumentation and privacy*).
@@ -58,7 +58,7 @@ Privacy limits are deliberate and documented honestly: no page HTML, DOM tree, c
 
 ## Outcome domain
 
-`demoforge/outcomes.py` is the browser-independent outcome domain. It works on JSON-native dictionaries produced by the capture layer and defines closed vocabularies: outcome statuses `verified`, `failed`, `inconclusive`, `observed`; assertion statuses `passed`, `failed`, `error`, `not_evaluated`; and two reason vocabularies. Outcome reasons are `no_assertions`, `all_assertions_passed`, `assertion_failed`, `assertion_error`, `target_missing`, `page_unavailable`, `capture_aborted`. Assertion reasons are `expectation_met`, `expectation_not_met`, `invalid_selector`, `page_unavailable`, `target_detached`, `descriptor_unavailable`, `capture_aborted`. The two stay distinct except for `page_unavailable` and `capture_aborted`, which apply at both levels. Assertion IDs are deterministic and unique within a capture: `step-{step}-a{position}`.
+`vouchreel/outcomes.py` is the browser-independent outcome domain. It works on JSON-native dictionaries produced by the capture layer and defines closed vocabularies: outcome statuses `verified`, `failed`, `inconclusive`, `observed`; assertion statuses `passed`, `failed`, `error`, `not_evaluated`; and two reason vocabularies. Outcome reasons are `no_assertions`, `all_assertions_passed`, `assertion_failed`, `assertion_error`, `target_missing`, `page_unavailable`, `capture_aborted`. Assertion reasons are `expectation_met`, `expectation_not_met`, `invalid_selector`, `page_unavailable`, `target_detached`, `descriptor_unavailable`, `capture_aborted`. The two stay distinct except for `page_unavailable` and `capture_aborted`, which apply at both levels. Assertion IDs are deterministic and unique within a capture: `step-{step}-a{position}`.
 
 Outcome derivation follows this truth table:
 

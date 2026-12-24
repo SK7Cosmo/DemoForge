@@ -261,10 +261,10 @@ strict mode once thresholds are validated on two applications.
 **Context.** `render.py` is 585 lines and mixes concerns. DF-06 adds camera segments, metrics and
 policy. Splitting everything at once is risky; splitting nothing makes the file worse.
 
-**Decision.** At M3, move framing, zoom, segment and easing functions into `demoforge/camera.py`
+**Decision.** At M3, move framing, zoom, segment and easing functions into `vouchreel/camera.py`
 with re-exports from `render.py` (tests and external imports keep working). Keep diagnostics in
 `render.py` until its added logic exceeds roughly 150 lines, then extract
-`demoforge/diagnostics.py` mechanically.
+`vouchreel/diagnostics.py` mechanically.
 
 **Alternatives considered.**
 - *Split render.py fully at M0.* Large mechanical diff before any behaviour is locked; high merge

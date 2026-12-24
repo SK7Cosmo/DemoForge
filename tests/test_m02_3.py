@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from demoforge.browser import PlaywrightCapture, evaluate_assertion, perform
-from demoforge.config import Action, Assertion, load_project
-from demoforge.effects import DOMEffects
-from demoforge.events import EventLog, read_events
-from demoforge.outcomes import outcomes_from
+from vouchreel.browser import PlaywrightCapture, evaluate_assertion, perform
+from vouchreel.config import Action, Assertion, load_project
+from vouchreel.effects import DOMEffects
+from vouchreel.events import EventLog, read_events
+from vouchreel.outcomes import outcomes_from
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "workflow.yaml"
 
@@ -266,12 +266,12 @@ def test_secondary_evidence_failure_does_not_mask_original(monkeypatch, tmp_path
                 "context": None,
                 "url": None}
 
-    monkeypatch.setattr("demoforge.browser.snapshot", fake_snapshot)
+    monkeypatch.setattr("vouchreel.browser.snapshot", fake_snapshot)
 
     def fake_check_assertion(page, assertion, timeout):
         raise AssertionError("original assertion failure")
 
-    monkeypatch.setattr("demoforge.browser.check_assertion", fake_check_assertion)
+    monkeypatch.setattr("vouchreel.browser.check_assertion", fake_check_assertion)
 
     log = EventLog(tmp_path / "events.jsonl")
     with pytest.raises(AssertionError):
@@ -432,7 +432,7 @@ def test_failure_ordering_keeps_not_evaluated_before_outcome_captured(tmp_path):
 
 
 def test_safe_step_error_uses_closed_vocabulary():
-    from demoforge.browser import safe_step_error
+    from vouchreel.browser import safe_step_error
 
     assert safe_step_error(AssertionError("secret text")) == {
         "category": "assertion", "reason": "expectation_not_met"}

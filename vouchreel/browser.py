@@ -406,7 +406,7 @@ def assertion_payload(assertion: Assertion) -> dict:
 def capture_metadata(project: Project) -> dict:
     return {
         "schema": SCHEMA_VERSION,
-        "tool": "demoforge",
+        "tool": "vouchreel",
         "version": __version__,
         "viewport": viewport(project),
         "context_selector": project.context_selector,

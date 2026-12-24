@@ -3,12 +3,12 @@ import json
 
 import pytest
 
-from demoforge.browser import (
+from vouchreel.browser import (
     PlaywrightCapture, check_assertion, describe, explore, framing, launch,
     sync_playwright,
 )
-from demoforge.config import Action, Assertion, load_project
-from demoforge.outcomes import outcomes_from
+from vouchreel.config import Action, Assertion, load_project
+from vouchreel.outcomes import outcomes_from
 
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "workflow.yaml"
@@ -92,7 +92,7 @@ def test_modal_dialog_framing_is_configurable():
 
 
 def test_overlay_context_follows_native_dialog_only():
-    from demoforge.effects import DOMEffects
+    from vouchreel.effects import DOMEffects
 
     config = load_project(EXAMPLE)
     layer_parent = ("() => document.querySelector('div[aria-hidden=\"true\"]')"
@@ -107,10 +107,10 @@ def test_overlay_context_follows_native_dialog_only():
             page.set_content('<dialog id="native">native</dialog>'
                              '<div role="dialog" id="custom">custom</div>')
             page.evaluate("() => document.querySelector('#native').showModal()")
-            page.evaluate("() => window.__demoForgeEffects?.move(10, 10)")
+            page.evaluate("() => window.__vouchreelEffects?.move(10, 10)")
             assert page.evaluate(layer_parent) == "native"
             page.evaluate("() => document.querySelector('#native').close()")
-            page.evaluate("() => window.__demoForgeEffects?.move(10, 10)")
+            page.evaluate("() => window.__vouchreelEffects?.move(10, 10)")
             assert page.evaluate(layer_parent) == "root"
 
             # A non-dialog context never receives the overlay (it may clip it).
@@ -120,7 +120,7 @@ def test_overlay_context_follows_native_dialog_only():
             DOMEffects().install(custom, config)
             page = custom.new_page()
             page.set_content('<div role="dialog" id="custom">custom</div>')
-            page.evaluate("() => window.__demoForgeEffects?.move(10, 10)")
+            page.evaluate("() => window.__vouchreelEffects?.move(10, 10)")
             assert page.evaluate(layer_parent) == "root"
         finally:
             browser.close()
@@ -261,7 +261,7 @@ def test_capture_emits_capture_meta_and_step_scoped_outcome(tmp_path):
     assert kinds[0] == "capture_meta"
     meta = events[0]
     assert meta.step is None
-    assert meta.data == {"schema": 2, "tool": "demoforge", "version": "0.1.0",
+    assert meta.data == {"schema": 2, "tool": "vouchreel", "version": "0.1.0",
                          "viewport": {"width": 1600, "height": 900},
                          "context_selector": "dialog:modal"}
     assert kinds.index("capture_meta") < kinds.index("navigation")

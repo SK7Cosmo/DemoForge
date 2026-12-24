@@ -21,9 +21,9 @@ The repository is clean, but this checkout's `output/` directory is empty: the g
 
 ## 1. Executive summary
 
-DemoForge is a compact, local-first Python pipeline that records a real Chromium session with Playwright, logs structured events, and composes a branded 1080p/30 FPS MP4 with FFmpeg, ASS captions, Pillow title cards and a `zoompan` camera. It is well-factored for its size, strictly validated, and has meaningful geometric diagnostics.
+Vouchreel is a compact, local-first Python pipeline that records a real Chromium session with Playwright, logs structured events, and composes a branded 1080p/30 FPS MP4 with FFmpeg, ASS captions, Pillow title cards and a `zoompan` camera. It is well-factored for its size, strictly validated, and has meaningful geometric diagnostics.
 
-The strongest parts of the system are deterministic: configuration validation (`demoforge/config.py`), camera framing and clamping math (`demoforge/render.py`), caption fitting (`demoforge/render.py`), and the event clock (`demoforge/events.py`). The weakest part is the intelligence layer. Storytelling is entirely hand-authored in YAML, and the capture has no semantic model of the application beyond the geometry of a single target element at the start of each step.
+The strongest parts of the system are deterministic: configuration validation (`vouchreel/config.py`), camera framing and clamping math (`vouchreel/render.py`), caption fitting (`vouchreel/render.py`), and the event clock (`vouchreel/events.py`). The weakest part is the intelligence layer. Storytelling is entirely hand-authored in YAML, and the capture has no semantic model of the application beyond the geometry of a single target element at the start of each step.
 
 The Relay walkthrough exposes this clearly:
 
@@ -32,7 +32,7 @@ The Relay walkthrough exposes this clearly:
 - **Interaction-to-outcome representation.** The renderer uses only `story_start`/`story_end`. `action_performed`, `assertion_passed` and post-action geometry are logged but never influence framing or timing, so changed metrics, toasts and filtered result lists are not visually called out.
 - **Narrative pacing.** Chapters and captions are authored per step with no beat structure, no outcome dwell and no transition variety; repeated chapter labels appear on steps 3/5 and 8/9.
 
-The core is genuinely application-independent (no sample-app imports in `demoforge/`), but that independence rests on assumptions: a single top-level page, Chromium, a native `<dialog>` for modal context, and an event clock that can only be approximated against the recorder timeline.
+The core is genuinely application-independent (no sample-app imports in `vouchreel/`), but that independence rests on assumptions: a single top-level page, Chromium, a native `<dialog>` for modal context, and an event clock that can only be approximated against the recorder timeline.
 
 DF-06's highest-leverage direction is not a new architecture. It is to enrich the existing scene/event/camera model with intra-scene motion, outcome-aware framing, pacing policy and a small amount of captured semantics, while keeping the current renderer as the default path.
 
@@ -45,12 +45,12 @@ DF-06's highest-leverage direction is not a new architecture. It is to enrich th
 | Concern | Choice | Location |
 | --- | --- | --- |
 | Language/runtime | Python >= 3.10 | `pyproject.toml` |
-| Packaging | setuptools, console script `demoforge` | `pyproject.toml` |
-| Config/schema | Pydantic v2 strict models + PyYAML | `demoforge/config.py` |
-| Browser automation | Playwright sync API (Chromium) | `demoforge/browser.py` |
-| Image/text | Pillow (cards, caption metrics) | `demoforge/render.py` |
-| Video | FFmpeg CLI via `subprocess` | `demoforge/render.py` |
-| CLI | Typer | `demoforge/cli.py` |
+| Packaging | setuptools, console script `vouchreel` | `pyproject.toml` |
+| Config/schema | Pydantic v2 strict models + PyYAML | `vouchreel/config.py` |
+| Browser automation | Playwright sync API (Chromium) | `vouchreel/browser.py` |
+| Image/text | Pillow (cards, caption metrics) | `vouchreel/render.py` |
+| Video | FFmpeg CLI via `subprocess` | `vouchreel/render.py` |
+| CLI | Typer | `vouchreel/cli.py` |
 | Tests | pytest | `tests/` |
 
 No server, database, queue, frontend or network service is involved. Everything runs locally.
@@ -59,23 +59,23 @@ No server, database, queue, frontend or network service is involved. Everything 
 
 | Module | Responsibility | Status |
 | --- | --- | --- |
-| `demoforge/config.py` | Strict YAML schema: branding, cards, actions, assertions, visuals, project; relative URL and branding resolution | [Verified] |
-| `demoforge/events.py` | `Event` dataclass and append-only JSONL `EventLog` with monotonic clock and `align()` | [Verified] |
-| `demoforge/interfaces.py` | `CaptureResult`, `CaptureProvider`, `Renderer`, `BrowserEffects` protocols | [Verified] (protocols only) |
-| `demoforge/browser.py` | Browser launch, exploration, action execution, assertions, framing union, capture orchestration | [Verified] |
-| `demoforge/effects.py` | Inject shadow-DOM cursor/highlight/ripple overlay into the real page | [Verified] |
-| `demoforge/render.py` | Scene extraction, layout, caption planning/ASS/SRT, camera expressions, cards, diagnostics, FFmpeg composition, decode validation | [Verified] |
-| `demoforge/cli.py` | `init`, `validate`, `explore`, `render`, `doctor` commands | [Verified] |
+| `vouchreel/config.py` | Strict YAML schema: branding, cards, actions, assertions, visuals, project; relative URL and branding resolution | [Verified] |
+| `vouchreel/events.py` | `Event` dataclass and append-only JSONL `EventLog` with monotonic clock and `align()` | [Verified] |
+| `vouchreel/interfaces.py` | `CaptureResult`, `CaptureProvider`, `Renderer`, `BrowserEffects` protocols | [Verified] (protocols only) |
+| `vouchreel/browser.py` | Browser launch, exploration, action execution, assertions, framing union, capture orchestration | [Verified] |
+| `vouchreel/effects.py` | Inject shadow-DOM cursor/highlight/ripple overlay into the real page | [Verified] |
+| `vouchreel/render.py` | Scene extraction, layout, caption planning/ASS/SRT, camera expressions, cards, diagnostics, FFmpeg composition, decode validation | [Verified] |
+| `vouchreel/cli.py` | `init`, `validate`, `explore`, `render`, `doctor` commands | [Verified] |
 
 ### Layers and data flow
 
-The four-layer description in `docs/architecture.md` matches the code: configuration (`config.py`), browser execution (`browser.py` + `effects.py` + `events.py`), visual effects (DOM overlay plus renderer-side camera/captions in `render.py`), and composition (`render.py`). Dependency injection exists in name through `interfaces.py`, but the CLI wires concrete `PlaywrightCapture` and `FFmpegRenderer` directly (`demoforge/cli.py`), and no plugin discovery exists.
+The four-layer description in `docs/architecture.md` matches the code: configuration (`config.py`), browser execution (`browser.py` + `effects.py` + `events.py`), visual effects (DOM overlay plus renderer-side camera/captions in `render.py`), and composition (`render.py`). Dependency injection exists in name through `interfaces.py`, but the CLI wires concrete `PlaywrightCapture` and `FFmpegRenderer` directly (`vouchreel/cli.py`), and no plugin discovery exists.
 
 ### Architectural notes
 
-- `demoforge/render.py` is a 585-line module mixing layout constants, caption typography, camera math, FFmpeg expression generation, card rendering, diagnostics and process orchestration. [Verified] This is the main structural debt.
-- The pipeline is synchronous and single-pass; there is no job model, resume, or partial-output cleanup. `render` requires an empty output directory (`demoforge/cli.py`).
-- The event stream is untyped (`data: dict`) with no schema version (`demoforge/events.py`). [Verified]
+- `vouchreel/render.py` is a 585-line module mixing layout constants, caption typography, camera math, FFmpeg expression generation, card rendering, diagnostics and process orchestration. [Verified] This is the main structural debt.
+- The pipeline is synchronous and single-pass; there is no job model, resume, or partial-output cleanup. `render` requires an empty output directory (`vouchreel/cli.py`).
+- The event stream is untyped (`data: dict`) with no schema version (`vouchreel/events.py`). [Verified]
 
 ---
 
@@ -83,12 +83,12 @@ The four-layer description in `docs/architecture.md` matches the code: configura
 
 | Phase | Capability | Status | Evidence |
 | --- | --- | --- | --- |
-| DF-01 | Installable package, five Typer commands, strict YAML validation, structured events, provider protocols | [Verified] | `pyproject.toml`, `demoforge/cli.py`, `demoforge/config.py`, `demoforge/events.py`, `demoforge/interfaces.py` |
-| DF-02 | Chromium session, DOM/accessibility exploration, target bounds, navigate/click/type/scroll/hover/wait/select, assertions | [Verified] | `demoforge/browser.py` (`perform`, `explore`, `check_assertion`) |
-| DF-03 | Animated cursor and ripple, target highlight, eased zoom/pan, benefit captions, chapters, reading pauses, branded bookends | [Verified] with limits | `demoforge/effects.py`; `demoforge/render.py` (`camera_keyframes`, `plan_captions`, `make_card`) |
-| DF-04 | Continuous Playwright WebM recording, FFmpeg H.264 composition, 1080p/30 FPS, SRT, keyframes, decode validation | [Verified] | `demoforge/browser.py` (`PlaywrightCapture`), `demoforge/render.py` (`FFmpegRenderer`, `validate_output`) |
+| DF-01 | Installable package, five Typer commands, strict YAML validation, structured events, provider protocols | [Verified] | `pyproject.toml`, `vouchreel/cli.py`, `vouchreel/config.py`, `vouchreel/events.py`, `vouchreel/interfaces.py` |
+| DF-02 | Chromium session, DOM/accessibility exploration, target bounds, navigate/click/type/scroll/hover/wait/select, assertions | [Verified] | `vouchreel/browser.py` (`perform`, `explore`, `check_assertion`) |
+| DF-03 | Animated cursor and ripple, target highlight, eased zoom/pan, benefit captions, chapters, reading pauses, branded bookends | [Verified] with limits | `vouchreel/effects.py`; `vouchreel/render.py` (`camera_keyframes`, `plan_captions`, `make_card`) |
+| DF-04 | Continuous Playwright WebM recording, FFmpeg H.264 composition, 1080p/30 FPS, SRT, keyframes, decode validation | [Verified] | `vouchreel/browser.py` (`PlaywrightCapture`), `vouchreel/render.py` (`FFmpegRenderer`, `validate_output`) |
 | DF-05 | Relay sample workspace and reusable YAML workflow; first full render | [Verified] for source; generated artifact [Missing] from checkout | `examples/sample/index.html`, `examples/workflow.yaml`; `docs/validation.md` |
-| DF-06 (prior slice) | Presentation refinement: clock alignment, camera clamping, caption stacking, caption hold, visual diagnostics | [Verified] merged into `main` | `demoforge/render.py`, `demoforge/events.py`, `docs/validation.md`; branch `feat/df-06-presentation-refinement` |
+| DF-06 (prior slice) | Presentation refinement: clock alignment, camera clamping, caption stacking, caption hold, visual diagnostics | [Verified] merged into `main` | `vouchreel/render.py`, `vouchreel/events.py`, `docs/validation.md`; branch `feat/df-06-presentation-refinement` |
 
 The baseline branch already contains a merged DF-06 presentation-refinement slice. The new `feature/df-06-visual-intelligence` branch was created from `main` so that all existing work is preserved. `v0.1.0` remains at `4ac2c21` for comparison.
 
@@ -98,27 +98,27 @@ The baseline branch already contains a merged DF-06 presentation-refinement slic
 
 ### Capture path [Verified]
 
-1. `load_project()` reads YAML, resolves a relative `url` to a `file://` URI and a branding filename relative to the workflow (`demoforge/config.py`).
-2. `PlaywrightCapture.capture()` creates the output directory, launches Chromium, constructs an `EventLog`, then a browser context with `record_video_dir` and `record_video_size` equal to the viewport (`demoforge/browser.py`).
-3. `DOMEffects.install()` injects the overlay init script (`demoforge/effects.py`).
-4. The first page loads; `log.align()` re-bases the event clock at that moment because the recorder timeline starts near first paint (`demoforge/browser.py`, `demoforge/events.py`).
+1. `load_project()` reads YAML, resolves a relative `url` to a `file://` URI and a branding filename relative to the workflow (`vouchreel/config.py`).
+2. `PlaywrightCapture.capture()` creates the output directory, launches Chromium, constructs an `EventLog`, then a browser context with `record_video_dir` and `record_video_size` equal to the viewport (`vouchreel/browser.py`).
+3. `DOMEffects.install()` injects the overlay init script (`vouchreel/effects.py`).
+4. The first page loads; `log.align()` re-bases the event clock at that moment because the recorder timeline starts near first paint (`vouchreel/browser.py`, `vouchreel/events.py`).
 5. For each step: `step_started`; target wait/scroll/bounding box; `story_start` with caption, chapter, box, dialog-union frame and requested zoom; cursor move and highlight; the action; `action_performed`; each assertion; the authored pause; `story_end`; optional keyframe screenshot; `step_passed`.
 6. On success `capture_complete` yields the capture duration. On failure `step_failed` is emitted with an error and a `failure.png` screenshot is attempted, then the exception propagates.
 7. The context closes in `finally`, finalising the WebM; `CaptureResult(footage, events, duration)` is returned.
 
 ### Event vocabulary [Verified]
 
-`navigation`, `step_started`, `story_start`, `action_performed`, `assertion_passed`, `story_end`, `step_passed`, `step_failed`, `capture_complete` (`demoforge/browser.py`). Each event carries `kind`, `time`, `step`, `data`.
+`navigation`, `step_started`, `story_start`, `action_performed`, `assertion_passed`, `story_end`, `step_passed`, `step_failed`, `capture_complete` (`vouchreel/browser.py`). Each event carries `kind`, `time`, `step`, `data`.
 
 ### What the event stream carries and does not carry
 
 - Carries: action name, selector, caption, chapter, requested zoom, pre-action target box, pre-action dialog-union frame, assertion model dumps, URL, error text. [Verified]
-- Does not carry: post-action geometry, assertion target boxes, DOM text/role/label, accessibility snapshot during capture, before/after state diff, changed-region information, per-frame timestamps from the recorder. [Missing] The accessibility snapshot exists only in the standalone `explore` command (`demoforge/browser.py`).
+- Does not carry: post-action geometry, assertion target boxes, DOM text/role/label, accessibility snapshot during capture, before/after state diff, changed-region information, per-frame timestamps from the recorder. [Missing] The accessibility snapshot exists only in the standalone `explore` command (`vouchreel/browser.py`).
 - Semantic information is therefore limited to what the author wrote in YAML plus the geometry of one element at step start. [Verified]
 
 ### Render path [Verified]
 
-1. `scenes_from()` pairs `story_start` with `story_end` per step and copies only known `Scene` fields (`demoforge/render.py`).
+1. `scenes_from()` pairs `story_start` with `story_end` per step and copies only known `Scene` fields (`vouchreel/render.py`).
 2. `hold_scenes()` extends each caption into the next scene's gap by at most `HOLD_LIMIT = 0.75 s`, capped by capture duration.
 3. `export_subtitles()` plans captions, writes `captions.ass` in body time and `walkthrough.srt` offset by the opening card duration.
 4. `make_card()` renders opening/closing PNGs and short MP4s with fades.
@@ -137,7 +137,7 @@ Scene times come from `time.monotonic()` re-based after navigation. The recorder
 
 ### Scene generation [Verified, authored only]
 
-One `Scene` is produced per successful workflow step, from `story_start` to `story_end` (`demoforge/render.py`, `scenes_from`). There is no scene segmentation inside a step, no merging of related steps, and no generated scenes.
+One `Scene` is produced per successful workflow step, from `story_start` to `story_end` (`vouchreel/render.py`, `scenes_from`). There is no scene segmentation inside a step, no merging of related steps, and no generated scenes.
 
 ### Narrative structure [Missing as automation; Verified as authoring]
 
@@ -145,14 +145,14 @@ Structure is whatever the YAML author writes: step order, `chapter`, `caption`, 
 
 ### Captions and narration [Partial]
 
-- Captions are text only. Narration as audio does not exist: the encoder always uses `-an` (`demoforge/render.py`, `ENCODE`). "Narration" in the current product is caption copy.
-- Caption timing equals scene timing, extended into short gaps (`hold_scenes`). SRT adds the opening-card duration; ASS is in body time (`demoforge/render.py`, `export_subtitles`).
+- Captions are text only. Narration as audio does not exist: the encoder always uses `-an` (`vouchreel/render.py`, `ENCODE`). "Narration" in the current product is caption copy.
+- Caption timing equals scene timing, extended into short gaps (`hold_scenes`). SRT adds the opening-card duration; ASS is in body time (`vouchreel/render.py`, `export_subtitles`).
 - Caption typography is fitted per scene with explicit wrapping, adaptive size and overflow diagnostics (`plan_captions`, `fit_text`).
 
 ### Durations and transitions [Partial]
 
-- Duration is emergent: cursor move + action + assertions + authored `pause` (`demoforge/browser.py`, `perform`).
-- Camera ramp is `min(transition, duration/2)` at each scene start with cosine easing; the global `transition` (0.65 s in the example) is the only easing control (`demoforge/render.py`, `camera_keyframes`, `ease_expression`).
+- Duration is emergent: cursor move + action + assertions + authored `pause` (`vouchreel/browser.py`, `perform`).
+- Camera ramp is `min(transition, duration/2)` at each scene start with cosine easing; the global `transition` (0.65 s in the example) is the only easing control (`vouchreel/render.py`, `camera_keyframes`, `ease_expression`).
 - Captions hold at most 0.75 s into gaps; longer gaps are uncovered.
 - There is no per-scene transition selection, no cross-fade between captions, and no dwell policy based on reading time beyond an advisory warning.
 
@@ -162,7 +162,7 @@ Structure is whatever the YAML author writes: step order, `chapter`, `caption`, 
 
 ### Camera model [Verified]
 
-`camera_shots()` creates exactly one `Shot` per scene: effective zoom and focal point (viewport centre when zoom is 1 or no box). `camera_keyframes()` emits a hold at the scene start followed by a cosine ramp to the shot's zoom/focal point; adjacent shots hold the previous zoom rather than dipping to 1; after the last scene the zoom eases back to 1 (`demoforge/render.py`). `framing_box()` unions the target with a minimum context size, pads by `camera_margin`, and shifts inside the viewport. `fit_zoom()` and `effective_zoom()` clamp the authored zoom so the frame stays visible. `crop_rect()` and `contains()` feed diagnostics.
+`camera_shots()` creates exactly one `Shot` per scene: effective zoom and focal point (viewport centre when zoom is 1 or no box). `camera_keyframes()` emits a hold at the scene start followed by a cosine ramp to the shot's zoom/focal point; adjacent shots hold the previous zoom rather than dipping to 1; after the last scene the zoom eases back to 1 (`vouchreel/render.py`). `framing_box()` unions the target with a minimum context size, pads by `camera_margin`, and shifts inside the viewport. `fit_zoom()` and `effective_zoom()` clamp the authored zoom so the frame stays visible. `crop_rect()` and `contains()` feed diagnostics.
 
 ### Zoom and pan
 
@@ -172,12 +172,12 @@ Structure is whatever the YAML author writes: step order, `chapter`, `caption`, 
 
 ### Focus and highlighting
 
-- **In-page [Verified]:** the shadow-DOM overlay draws a cursor, a highlight box, and a click ripple (`demoforge/effects.py`). The highlight fades after 1400 ms regardless of the scene's pause; the ripple lasts 760 ms; the cursor starts at an arbitrary 82%/84% position.
+- **In-page [Verified]:** the shadow-DOM overlay draws a cursor, a highlight box, and a click ripple (`vouchreel/effects.py`). The highlight fades after 1400 ms regardless of the scene's pause; the ripple lasts 760 ms; the cursor starts at an arbitrary 82%/84% position.
 - **Post-production [Missing]:** no renderer-side focus, spotlight, dimming, blur, arrow, callout or annotation exists. Emphasis is limited to the camera crop and the baked-in overlay.
 
 ### Timeline and animation controls [Partial]
 
-Controls are the global `visuals` block (`cursor_duration`, `transition`, `camera_margin`, `camera_min_ratio`, `caption_max_lines`) plus per-step `zoom`, `highlight`, `pause`, `keyframe` (`demoforge/config.py`). There is no per-step easing, delay, motion path, keyframe editor, or timeline abstraction beyond the scene list.
+Controls are the global `visuals` block (`cursor_duration`, `transition`, `camera_margin`, `camera_min_ratio`, `caption_max_lines`) plus per-step `zoom`, `highlight`, `pause`, `keyframe` (`vouchreel/config.py`). There is no per-step easing, delay, motion path, keyframe editor, or timeline abstraction beyond the scene list.
 
 ### Static intervals [Partial]
 
@@ -207,7 +207,7 @@ The Relay walkthrough is `examples/workflow.yaml` against `examples/sample/index
 
 ### Application framing [Partial]
 
-- The body is 1600×900 at 1:1, positioned at y=12, with a 168 px caption band (`layout`, `demoforge/render.py`). This is a clean composition for the default viewport.
+- The body is 1600×900 at 1:1, positioned at y=12, with a 168 px caption band (`layout`, `vouchreel/render.py`). This is a clean composition for the default viewport.
 - No adaptation exists for a smaller viewport beyond downscaling; there is no app-chrome awareness (sidebar/header/panel), no per-step "context vs detail" framing policy, and no safe-area concept for toasts or dialogs other than the native-modal union.
 - The `camera_min_ratio` default (0.32) can force a fairly wide frame for small targets, weakening emphasis.
 
@@ -218,7 +218,7 @@ The Relay walkthrough is `examples/workflow.yaml` against `examples/sample/index
 
 ### Interaction-to-outcome representation [Missing]
 
-- `perform()` computes the target box **before** the action (`demoforge/browser.py`). For step 5 (`#save-task`) the dialog is open at framing time and closes on click, so the camera stays framed on a dialog region that no longer exists for the 5 s pause.
+- `perform()` computes the target box **before** the action (`vouchreel/browser.py`). For step 5 (`#save-task`) the dialog is open at framing time and closes on click, so the camera stays framed on a dialog region that no longer exists for the 5 s pause.
 - Assertions log only their model dump, not the asserted element's box, and the renderer ignores assertion events entirely (`scenes_from` reads only `story_start`/`story_end`).
 - State changes are identified only by explicit assertions in YAML; there is no automatic before/after comparison, no changed-region detection, and no outcome caption unless the author writes one on the next step.
 - The success toast (`#toast`) is never targeted or framed.
@@ -238,28 +238,28 @@ The Relay walkthrough is `examples/workflow.yaml` against `examples/sample/index
 
 | Assumption | Location | Classification |
 | --- | --- | --- |
-| Modal context is a native `<dialog>` matching `dialog:modal` | `demoforge/browser.py` (`framing`), `demoforge/effects.py` (`syncLayer`) | [Verified] limitation; app-specific |
-| Single top-level page; overlay refuses to run in iframes (`window !== window.top`) | `demoforge/effects.py` | [Verified] |
-| Effects only attach to the top document or an open native modal | `demoforge/effects.py` | [Verified] |
-| Interactive elements match a fixed heuristic selector list | `demoforge/browser.py` (`explore`) | [Verified]; incomplete for custom widgets |
-| Chromium only (`playwright.chromium`), optional channel | `demoforge/browser.py` (`launch`) | [Verified] |
-| Desktop viewport, device scale 1, fixed recording size | `demoforge/browser.py` (`capture`) | [Verified] |
-| Arial/Windows font path first, DejaVu fallback; ASS uses `brand.font` by name | `demoforge/render.py` (`font`) | [Assumption]: installed font may differ from measured font |
-| Event time maps linearly to video time | `demoforge/events.py`, `demoforge/render.py` | [Assumption] with measured 1–3 frame residual |
-| First navigation is the recording origin | `demoforge/browser.py` (`log.align()`) | [Assumption] |
-| Workflow is a linear sequence of single-target actions | `demoforge/config.py` | [Verified] design |
-| SPA readiness equals target visibility / assertion completion | `demoforge/browser.py` | [Assumption]: no network-idle or app-ready signal |
-| Caption font metrics from Pillow match libass | `demoforge/render.py` | [Assumption] documented |
-| 1920×1080 and "30 fps" strings appear in FFmpeg output | `demoforge/render.py` (`validate_output`) | [Assumption]: brittle to FFmpeg wording |
+| Modal context is a native `<dialog>` matching `dialog:modal` | `vouchreel/browser.py` (`framing`), `vouchreel/effects.py` (`syncLayer`) | [Verified] limitation; app-specific |
+| Single top-level page; overlay refuses to run in iframes (`window !== window.top`) | `vouchreel/effects.py` | [Verified] |
+| Effects only attach to the top document or an open native modal | `vouchreel/effects.py` | [Verified] |
+| Interactive elements match a fixed heuristic selector list | `vouchreel/browser.py` (`explore`) | [Verified]; incomplete for custom widgets |
+| Chromium only (`playwright.chromium`), optional channel | `vouchreel/browser.py` (`launch`) | [Verified] |
+| Desktop viewport, device scale 1, fixed recording size | `vouchreel/browser.py` (`capture`) | [Verified] |
+| Arial/Windows font path first, DejaVu fallback; ASS uses `brand.font` by name | `vouchreel/render.py` (`font`) | [Assumption]: installed font may differ from measured font |
+| Event time maps linearly to video time | `vouchreel/events.py`, `vouchreel/render.py` | [Assumption] with measured 1–3 frame residual |
+| First navigation is the recording origin | `vouchreel/browser.py` (`log.align()`) | [Assumption] |
+| Workflow is a linear sequence of single-target actions | `vouchreel/config.py` | [Verified] design |
+| SPA readiness equals target visibility / assertion completion | `vouchreel/browser.py` | [Assumption]: no network-idle or app-ready signal |
+| Caption font metrics from Pillow match libass | `vouchreel/render.py` | [Assumption] documented |
+| 1920×1080 and "30 fps" strings appear in FFmpeg output | `vouchreel/render.py` (`validate_output`) | [Assumption]: brittle to FFmpeg wording |
 
 ### Adapters and extension points [Partial]
 
-- `CaptureProvider`, `Renderer`, `BrowserEffects` (`demoforge/interfaces.py`) are real Python protocols, and `PlaywrightCapture`/`FFmpegRenderer`/`DOMEffects` implement them.
+- `CaptureProvider`, `Renderer`, `BrowserEffects` (`vouchreel/interfaces.py`) are real Python protocols, and `PlaywrightCapture`/`FFmpegRenderer`/`DOMEffects` implement them.
 - There is no registry, entry point, or CLI flag to select an alternative implementation. `cli.py` hardcodes the concrete classes.
 
 ### Could a second application use the pipeline? [Verified with caveats]
 
-Yes for another single-page desktop Chromium app: the core has no sample-app imports (grep for Relay/sample in `demoforge/` returns nothing), the URL and every selector come from YAML, `explore` helps discover elements, and branding is file-driven. It would require hand-authored captions, chapters and zoom, would inherit the native-dialog and single-page limits, and would have no semantic understanding beyond selectors. Non-dialog modals, shadow-DOM widgets, iframes, multi-tab flows and non-Chromium browsers would not be framed or overlaid correctly.
+Yes for another single-page desktop Chromium app: the core has no sample-app imports (grep for Relay/sample in `vouchreel/` returns nothing), the URL and every selector come from YAML, `explore` helps discover elements, and branding is file-driven. It would require hand-authored captions, chapters and zoom, would inherit the native-dialog and single-page limits, and would have no semantic understanding beyond selectors. Non-dialog modals, shadow-DOM widgets, iframes, multi-tab flows and non-Chromium browsers would not be framed or overlaid correctly.
 
 ---
 
@@ -267,19 +267,19 @@ Yes for another single-page desktop Chromium app: the core has no sample-app imp
 
 | Component | Path | Reuse |
 | --- | --- | --- |
-| Strict config schema and YAML loading | `demoforge/config.py` | Direct |
-| Event model and JSONL log with clock alignment | `demoforge/events.py` | Direct |
-| Capture/renderer/effects protocols | `demoforge/interfaces.py` | Direct |
-| Playwright action executor and assertion helper | `demoforge/browser.py` (`perform`, `check_assertion`) | Direct |
-| DOM/accessibility exploration | `demoforge/browser.py` (`explore`) | Direct |
-| Pointer/highlight/ripple overlay | `demoforge/effects.py` | Direct, single-page/native-dialog only |
-| Scene extraction and caption hold | `demoforge/render.py` (`scenes_from`, `hold_scenes`) | Direct |
-| Composition layout | `demoforge/render.py` (`layout`) | Direct |
-| Caption fitting, ASS/SRT export | `demoforge/render.py` (`fit_text`, `plan_captions`, `export_subtitles`) | Direct |
-| Camera framing, clamping, keyframes, easing | `demoforge/render.py` (`framing_box`, `fit_zoom`, `effective_zoom`, `crop_rect`, `camera_keyframes`, `ease_expression`) | Direct; the natural extension point for DF-06 |
-| Card rendering | `demoforge/render.py` (`make_card`, `card_layout`) | Direct |
-| Visual diagnostics | `demoforge/render.py` (`diagnose`) | Direct; extend, do not replace |
-| FFmpeg orchestration and decode validation | `demoforge/render.py` (`run_ffmpeg`, `FFmpegRenderer`, `validate_output`) | Direct |
+| Strict config schema and YAML loading | `vouchreel/config.py` | Direct |
+| Event model and JSONL log with clock alignment | `vouchreel/events.py` | Direct |
+| Capture/renderer/effects protocols | `vouchreel/interfaces.py` | Direct |
+| Playwright action executor and assertion helper | `vouchreel/browser.py` (`perform`, `check_assertion`) | Direct |
+| DOM/accessibility exploration | `vouchreel/browser.py` (`explore`) | Direct |
+| Pointer/highlight/ripple overlay | `vouchreel/effects.py` | Direct, single-page/native-dialog only |
+| Scene extraction and caption hold | `vouchreel/render.py` (`scenes_from`, `hold_scenes`) | Direct |
+| Composition layout | `vouchreel/render.py` (`layout`) | Direct |
+| Caption fitting, ASS/SRT export | `vouchreel/render.py` (`fit_text`, `plan_captions`, `export_subtitles`) | Direct |
+| Camera framing, clamping, keyframes, easing | `vouchreel/render.py` (`framing_box`, `fit_zoom`, `effective_zoom`, `crop_rect`, `camera_keyframes`, `ease_expression`) | Direct; the natural extension point for DF-06 |
+| Card rendering | `vouchreel/render.py` (`make_card`, `card_layout`) | Direct |
+| Visual diagnostics | `vouchreel/render.py` (`diagnose`) | Direct; extend, do not replace |
+| FFmpeg orchestration and decode validation | `vouchreel/render.py` (`run_ffmpeg`, `FFmpegRenderer`, `validate_output`) | Direct |
 
 ---
 
@@ -287,22 +287,22 @@ Yes for another single-page desktop Chromium app: the core has no sample-app imp
 
 | Risk | Location | Impact | Severity |
 | --- | --- | --- | --- |
-| Monolithic renderer mixing layout, typography, camera math, diagnostics and process control | `demoforge/render.py` | Hard to extend safely | High |
-| Camera expressed as nested FFmpeg `if()` strings | `demoforge/render.py` (`ease_expression`) | Difficult to test/debug; expression grows with scene count | High |
-| Untyped event payloads, no schema version | `demoforge/events.py`, consumers in `render.py` | Silent breakage for external consumers | Medium |
-| Pre-action geometry only; stale frame after actions that remove the target | `demoforge/browser.py` (`perform`) | Mis-framed outcome scenes | High |
-| No post-action state capture or semantic metadata | `demoforge/browser.py` | Blocks outcome-aware storytelling | High |
-| Recorder/event clock residual offset | `demoforge/events.py`, `demoforge/browser.py` | 1–3 frames of drift | Medium |
-| Advisory-only diagnostics | `demoforge/render.py` (`diagnose`), `demoforge/cli.py` | Regressions can ship silently | Medium |
+| Monolithic renderer mixing layout, typography, camera math, diagnostics and process control | `vouchreel/render.py` | Hard to extend safely | High |
+| Camera expressed as nested FFmpeg `if()` strings | `vouchreel/render.py` (`ease_expression`) | Difficult to test/debug; expression grows with scene count | High |
+| Untyped event payloads, no schema version | `vouchreel/events.py`, consumers in `render.py` | Silent breakage for external consumers | Medium |
+| Pre-action geometry only; stale frame after actions that remove the target | `vouchreel/browser.py` (`perform`) | Mis-framed outcome scenes | High |
+| No post-action state capture or semantic metadata | `vouchreel/browser.py` | Blocks outcome-aware storytelling | High |
+| Recorder/event clock residual offset | `vouchreel/events.py`, `vouchreel/browser.py` | 1–3 frames of drift | Medium |
+| Advisory-only diagnostics | `vouchreel/render.py` (`diagnose`), `vouchreel/cli.py` | Regressions can ship silently | Medium |
 | No end-to-end render test; FFmpeg path untested by pytest | `tests/` | Composition regressions caught only manually | High |
 | Browser tests require installed Chrome | `tests/test_browser.py` | Environment-dependent test suite | Medium |
 | No CI configuration | repository root (no `.github/`) | No automated gate | Medium |
-| Global render constants not configurable per project | `demoforge/render.py` (top-level constants) | Limits adaptation to other apps/formats | Medium |
-| Brittle FFmpeg output parsing in validation | `demoforge/render.py` (`validate_output`, `parse_duration`) | False failures across FFmpeg versions | Low |
+| Global render constants not configurable per project | `vouchreel/render.py` (top-level constants) | Limits adaptation to other apps/formats | Medium |
+| Brittle FFmpeg output parsing in validation | `vouchreel/render.py` (`validate_output`, `parse_duration`) | False failures across FFmpeg versions | Low |
 | Unpinned upper dependency bounds | `pyproject.toml` | Reproducibility risk | Low |
-| Windows-first font lookup | `demoforge/render.py` (`font`) | Cross-platform fallback may differ from ASS font | Low |
-| Partial artifacts left after a failed render; rerun needs manual cleanup | `demoforge/cli.py` | Operational friction | Low |
-| Overlay assumes top-level document and native dialog | `demoforge/effects.py` | No iframe/shadow/custom-modal support | Medium |
+| Windows-first font lookup | `vouchreel/render.py` (`font`) | Cross-platform fallback may differ from ASS font | Low |
+| Partial artifacts left after a failed render; rerun needs manual cleanup | `vouchreel/cli.py` | Operational friction | Low |
+| Overlay assumes top-level document and native dialog | `vouchreel/effects.py` | No iframe/shadow/custom-modal support | Medium |
 
 ---
 
@@ -310,9 +310,9 @@ Yes for another single-page desktop Chromium app: the core has no sample-app imp
 
 These are opportunities, not commitments. Each maps to a gap above and can be built on the current architecture.
 
-1. **Measurement first.** Extend `visual-report.json` with static seconds inside scenes, motion coverage, emphasis coverage (scenes with zoom > 1 and target inside crop), caption blank time and outcome coverage. No output change; creates a baseline to judge later work. (`demoforge/render.py`, `diagnose`.)
+1. **Measurement first.** Extend `visual-report.json` with static seconds inside scenes, motion coverage, emphasis coverage (scenes with zoom > 1 and target inside crop), caption blank time and outcome coverage. No output change; creates a baseline to judge later work. (`vouchreel/render.py`, `diagnose`.)
 2. **Intra-scene camera motion.** Allow a shot to move during a scene (slow push-in, settle, reframe) with per-step and global easing options, keeping "hold" as the default. (`camera_keyframes`, `ease_expression`.)
-3. **Outcome-aware framing.** Record post-action target geometry and assertion target boxes, then optionally frame the outcome (updated metric, toast, filtered list) after the interaction. Add an optional `focus`/`outcome_selector` to the workflow schema. (`demoforge/browser.py`, `demoforge/events.py`, `demoforge/config.py`, `demoforge/render.py`.)
+3. **Outcome-aware framing.** Record post-action target geometry and assertion target boxes, then optionally frame the outcome (updated metric, toast, filtered list) after the interaction. Add an optional `focus`/`outcome_selector` to the workflow schema. (`vouchreel/browser.py`, `vouchreel/events.py`, `vouchreel/config.py`, `vouchreel/render.py`.)
 4. **Pacing policy.** Detect and cap long static intervals, shorten pauses that exceed reading need, extend caption hold to the next scene, and add a "reading dwell then move" rule. (`hold_scenes`, new pacing function in `render.py`.)
 5. **Story beats.** Group steps into chapters/beats with their own framing and transition policy, avoid duplicate chapter headings, and support an outcome beat after an interaction. (`config.py`, `render.py`.)
 6. **Emphasis toolkit.** Optional post-production focus (dim outside the target), callout arrows/labels, and assertion-driven badges, built as small renderer-side drawing steps. (`render.py`.)

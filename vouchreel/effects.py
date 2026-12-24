@@ -18,13 +18,13 @@ class DOMEffects:
         context.add_init_script(script=f"({SCRIPT})({options})")
 
     def move(self, page, x: float, y: float) -> None:
-        page.evaluate("([x,y]) => window.__demoForgeEffects?.move(x,y)", [x, y])
+        page.evaluate("([x,y]) => window.__vouchreelEffects?.move(x,y)", [x, y])
 
     def highlight(self, page, box: dict) -> None:
-        page.evaluate("box => window.__demoForgeEffects?.highlight(box)", box)
+        page.evaluate("box => window.__vouchreelEffects?.highlight(box)", box)
 
     def click(self, page) -> None:
-        page.evaluate("() => window.__demoForgeEffects?.click()")
+        page.evaluate("() => window.__vouchreelEffects?.click()")
 
 
 SCRIPT = r"""
@@ -53,7 +53,7 @@ o => {
       const parent = found && found.tagName === 'DIALOG' ? found : document.documentElement;
       if (layer.parentNode !== parent) parent.append(layer);
     };
-    window.__demoForgeEffects = {
+    window.__vouchreelEffects = {
       move(nx, ny) {
         syncLayer();
         x=nx; y=ny;

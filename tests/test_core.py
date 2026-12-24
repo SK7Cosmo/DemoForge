@@ -4,10 +4,10 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from demoforge.config import Action, Assertion, Card, Visuals, load_project
-from demoforge.events import Event, EventLog, read_events
-from demoforge.interfaces import CaptureResult
-from demoforge.render import (
+from vouchreel.config import Action, Assertion, Card, Visuals, load_project
+from vouchreel.events import Event, EventLog, read_events
+from vouchreel.interfaces import CaptureResult
+from vouchreel.render import (
     HOLD_LIMIT, Scene, camera_keyframes, contains, crop_rect, diagnose, effective_zoom,
     export_subtitles, fit_zoom, framing_box, hold_scenes, layout, make_card, parse_duration,
     plan_captions, scenes_from, timestamp, zoom_expressions,

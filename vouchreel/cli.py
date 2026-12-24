@@ -12,12 +12,12 @@ app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
 
 
 def fail(error: Exception):
-    typer.echo(f"DemoForge: {error}", err=True)
+    typer.echo(f"Vouchreel: {error}", err=True)
     raise typer.Exit(1) from error
 
 
 @app.command()
-def init(path: Path = Path("demoforge.yaml")):
+def init(path: Path = Path("vouchreel.yaml")):
     """Create a starter workflow configuration."""
     if path.exists():
         fail(FileExistsError(path))

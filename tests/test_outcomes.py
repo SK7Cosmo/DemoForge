@@ -9,8 +9,8 @@ import json
 
 import pytest
 
-from demoforge.events import Event
-from demoforge.outcomes import (
+from vouchreel.events import Event
+from vouchreel.outcomes import (
     ASSERTION_REASON_STATUS, ASSERTION_REASONS, ASSERTION_STATUSES,
     OUTCOME_REASONS, OUTCOME_STATUSES, REASON_STATUS, STABILITY_STATUSES,
     assertion_id, assertion_result, assertion_status, changed_fields,
