@@ -1,0 +1,462 @@
+"""DF-06 M02.3: semantic outcomes for failed and aborted executions."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from demoforge.browser import PlaywrightCapture, evaluate_assertion, perform
+from demoforge.config import Action, Assertion, load_project
+from demoforge.effects import DOMEffects
+from demoforge.events import EventLog, read_events
+from demoforge.outcomes import outcomes_from
+
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "workflow.yaml"
+
+
+def load_example_project(timeout_ms=1000):
+    project = load_project(EXAMPLE)
+    project.timeout_ms = timeout_ms
+    return project
+
+
+def read_event_log(directory):
+    text = (Path(directory) / "events.jsonl").read_text(encoding="utf-8")
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def kinds_of(events):
+    return [event["kind"] if isinstance(event, dict) else event.kind for event in events]
+
+
+def find(events, kind):
+    return [event for event in events
+            if (event.get("kind") if isinstance(event, dict) else event.kind) == kind]
+
+
+def failing_workflow():
+    return [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="text", selector="#total", expected="99")],
+    )]
+
+
+# ---------------------------------------------------------------------------
+# Genuine mismatch: failed assertion, failure-path capture and conclusion
+# ---------------------------------------------------------------------------
+
+def test_genuine_mismatch_emits_failed_assertion(tmp_path):
+    project = load_example_project()
+    project.workflow = failing_workflow()
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    events = read_event_log(tmp_path)
+    assert kinds_of(events) == [
+        "capture_meta", "navigation", "step_started", "story_start",
+        "action_performed", "assertion_failed", "outcome_captured",
+        "outcome_concluded", "step_failed",
+    ]
+    failed = find(events, "assertion_failed")[0]
+    assert failed["data"]["id"] == "step-1-a1"
+    assert failed["data"]["status"] == "failed"
+    assert failed["data"]["reason"] == "expectation_not_met"
+    assert isinstance(failed["data"]["duration_ms"], (int, float))
+
+
+def test_failed_assertion_payload_fields(tmp_path):
+    project = load_example_project()
+    project.workflow = failing_workflow()
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    data = find(read_event_log(tmp_path), "assertion_failed")[0]["data"]
+    assert {"id", "status", "reason", "duration_ms", "assertion", "target"} <= set(data)
+    assert data["id"] == "step-1-a1"
+    assert data["status"] == "failed"
+    assert data["reason"] == "expectation_not_met"
+    assert "duration_ms" in data
+    assert data["assertion"]["kind"] == "text"
+    assert data["assertion"]["selector"] == "#total"
+    assert data["assertion"]["expected"] == "99"
+    assert data["target"]["selector"] == "#total"
+    assert data["target"]["present"] is True
+
+
+# ---------------------------------------------------------------------------
+# Invalid selector and missing target
+# ---------------------------------------------------------------------------
+
+def test_invalid_selector_is_an_evaluation_error(tmp_path):
+    project = load_example_project()
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="visible", selector="::not-a-selector::")],
+    )]
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    events = read_event_log(tmp_path)
+    error = find(events, "assertion_error")[0]
+    assert error["data"]["id"] == "step-1-a1"
+    assert error["data"]["status"] == "error"
+    assert error["data"]["reason"] == "invalid_selector"
+    concluded = find(events, "outcome_concluded")[0]["data"]
+    assert (concluded["status"], concluded["reason"]) == ("inconclusive", "assertion_error")
+    assert concluded["assertions"][0]["status"] == "error"
+
+
+def test_missing_action_target_concludes_target_missing(tmp_path):
+    project = load_example_project()
+    project.workflow = [Action(action="click", selector="#does-not-exist", pause=0)]
+    with pytest.raises(Exception):
+        PlaywrightCapture().capture(project, tmp_path)
+    events = read_event_log(tmp_path)
+    assert kinds_of(events) == [
+        "capture_meta", "navigation", "step_started", "outcome_concluded",
+        "step_failed",
+    ]
+    assert not find(events, "outcome_captured")
+    concluded = find(events, "outcome_concluded")[0]["data"]
+    assert (concluded["status"], concluded["reason"]) == ("inconclusive", "target_missing")
+
+
+def test_assertion_on_missing_selector_is_target_detached(tmp_path):
+    project = load_example_project()
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="visible", selector="#missing")],
+    )]
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    events = read_event_log(tmp_path)
+    error = find(events, "assertion_error")[0]
+    assert error["data"]["status"] == "error"
+    assert error["data"]["reason"] == "target_detached"
+    concluded = find(events, "outcome_concluded")[0]["data"]
+    assert (concluded["status"], concluded["reason"]) == ("inconclusive", "assertion_error")
+
+
+# ---------------------------------------------------------------------------
+# Early stop: remaining assertions are not evaluated
+# ---------------------------------------------------------------------------
+
+def test_later_assertions_after_early_stop_are_not_evaluated(tmp_path):
+    project = load_example_project()
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[
+            Assertion(kind="text", selector="#total", expected="99"),
+            Assertion(kind="visible", selector="#progress"),
+        ],
+    )]
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    events = read_event_log(tmp_path)
+    not_evaluated = find(events, "assertion_not_evaluated")
+    assert [event["data"]["id"] for event in not_evaluated] == ["step-1-a2"]
+    assert not_evaluated[0]["data"]["status"] == "not_evaluated"
+    assert not_evaluated[0]["data"]["reason"] == "descriptor_unavailable"
+    concluded = find(events, "outcome_concluded")[0]["data"]
+    assert [record["id"] for record in concluded["assertions"]] == [
+        "step-1-a1", "step-1-a2"]
+    assert [record["status"] for record in concluded["assertions"]] == [
+        "failed", "not_evaluated"]
+    captured = find(events, "outcome_captured")[0]["data"]
+    assert [record["id"] for record in captured["assertions"]] == [
+        "step-1-a1", "step-1-a2"]
+    assert [record["status"] for record in captured["assertions"]] == [
+        "failed", "not_evaluated"]
+
+
+# ---------------------------------------------------------------------------
+# Page unavailable: classification from observable facts only
+# ---------------------------------------------------------------------------
+
+class _ClosedPage:
+    def is_closed(self):
+        return True
+
+    def locator(self, selector):
+        raise RuntimeError("Target page, context or browser has been closed")
+
+
+def test_page_unavailable_classification_is_observable():
+    page = _ClosedPage()
+    assertion = Assertion(kind="visible", selector="#total")
+    record, error = evaluate_assertion(page, assertion, 1, 1, 500)
+    assert record["id"] == "step-1-a1"
+    assert record["status"] == "error"
+    assert record["reason"] == "page_unavailable"
+    assert isinstance(error, RuntimeError)
+
+
+# ---------------------------------------------------------------------------
+# Failure-path outcome_captured keeps the M02.2 fields
+# ---------------------------------------------------------------------------
+
+def test_failure_path_outcome_captured_preserves_m02_2_fields(tmp_path):
+    project = load_example_project()
+    project.workflow = failing_workflow()
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    data = find(read_event_log(tmp_path), "outcome_captured")[0]["data"]
+    assert data["phase"] == "failed"
+    assert data["outcome_id"] == "step-1"
+    assert {"target", "assertions", "observed", "context", "url"} <= set(data)
+    assert set(data["target"]) == {"before", "after"}
+    record = data["assertions"][0]
+    assert {"index", "kind", "selector", "expected", "before", "after",
+            "id", "status"} <= set(record)
+    assert record["id"] == "step-1-a1"
+    assert record["status"] == "failed"
+
+
+# ---------------------------------------------------------------------------
+# Exactly one terminal conclusion, and step_failed last with safe codes
+# ---------------------------------------------------------------------------
+
+def test_exactly_one_terminal_conclusion_on_failure(tmp_path):
+    project = load_example_project()
+    project.workflow = failing_workflow()
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    events = read_event_log(tmp_path)
+    concluded = find(events, "outcome_concluded")
+    assert len(concluded) == 1
+    assert [event["step"] for event in concluded] == [1]
+    last = events[-1]
+    assert last["kind"] == "step_failed"
+    assert last["step"] == 1
+    assert last["data"]["error"] == {
+        "category": "assertion", "reason": "expectation_not_met"}
+
+
+def test_step_failed_never_persists_raw_exception_text(tmp_path):
+    project = load_example_project()
+    project.workflow = failing_workflow()
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    text = (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+    for secret in ("Locator expected to contain text", "Call log", "Actual value"):
+        assert secret not in text
+
+
+def test_original_exception_propagates(tmp_path):
+    project = load_example_project()
+    project.workflow = failing_workflow()
+    with pytest.raises(AssertionError, match="Locator expected to contain text"):
+        PlaywrightCapture().capture(project, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Secondary evidence failure must not mask the original exception
+# ---------------------------------------------------------------------------
+
+def test_secondary_evidence_failure_does_not_mask_original(monkeypatch, tmp_path):
+    project = load_example_project()
+    step = Action(action="wait", pause=0,
+                  assertions=[Assertion(kind="url", expected="http://example.com/")])
+    calls = {"count": 0}
+
+    def fake_snapshot(page, step, project):
+        calls["count"] += 1
+        if calls["count"] >= 2:
+            raise RuntimeError("evidence collection failed")
+        return {"target": None,
+                "assertions": [None for _ in step.assertions],
+                "observed": [None for _ in step.observe],
+                "context": None,
+                "url": None}
+
+    monkeypatch.setattr("demoforge.browser.snapshot", fake_snapshot)
+
+    def fake_check_assertion(page, assertion, timeout):
+        raise AssertionError("original assertion failure")
+
+    monkeypatch.setattr("demoforge.browser.check_assertion", fake_check_assertion)
+
+    log = EventLog(tmp_path / "events.jsonl")
+    with pytest.raises(AssertionError):
+        perform(None, step, project, DOMEffects(), log, 1)
+    concluded = [event for event in log.events if event.kind == "outcome_concluded"]
+    assert len(concluded) == 1
+    assert concluded[0].data["status"] == "failed"
+    assert concluded[0].data["reason"] == "assertion_failed"
+
+
+# ---------------------------------------------------------------------------
+# Privacy on synthetic pages and URLs
+# ---------------------------------------------------------------------------
+
+def test_synthetic_page_secrets_are_absent_from_events(tmp_path):
+    html = tmp_path / "page.html"
+    html.write_text(
+        '<input id="pw" type="password" value="hunter2">'
+        '<input id="key" type="text" name="api-key" value="sk-live-123">'
+        '<input id="card" type="text" name="card-number" value="4111111111111111">'
+        '<input id="mail" type="text" name="email" value="person@example.com">'
+    )
+    project = load_example_project()
+    project.url = html.as_uri()
+    project.capture.semantics = "text"
+    project.workflow = [Action(action="wait", pause=0,
+                                observe=["#pw", "#key", "#card", "#mail"])]
+    PlaywrightCapture().capture(project, tmp_path / "out")
+    text = (tmp_path / "out" / "events.jsonl").read_text(encoding="utf-8")
+    for secret in ("hunter2", "sk-live-123", "4111111111111111", "person@example.com"):
+        assert secret not in text
+
+
+def test_url_secrets_stay_sanitized_on_the_failure_path(tmp_path):
+    secret_token = "failure-url-secret"
+    secret_key = "failure-url-key"
+    project = load_example_project()
+    project.url = f"{project.url}?access_token={secret_token}&api_key={secret_key}#frag"
+    project.workflow = failing_workflow()
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    text = (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+    assert secret_token not in text
+    assert secret_key not in text
+    assert "#frag" not in text
+    captured = find(read_event_log(tmp_path), "outcome_captured")[0]["data"]
+    assert captured["url"]["before"].endswith("?<redacted>#<redacted>")
+    assert captured["url"]["after"] == captured["url"]["before"]
+
+
+# ---------------------------------------------------------------------------
+# M02.2 regression: successful steps keep the completed phase
+# ---------------------------------------------------------------------------
+
+def test_m02_2_success_path_is_preserved(tmp_path):
+    project = load_example_project()
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="text", selector="#total", expected="5")],
+    )]
+    result = PlaywrightCapture().capture(project, tmp_path)
+    events = result.events
+    passed = find(events, "assertion_passed")[0]
+    assert passed.data["id"] == "step-1-a1"
+    assert passed.data["status"] == "passed"
+    assert passed.data["reason"] == "expectation_met"
+    assert isinstance(passed.data["duration_ms"], (int, float))
+    captured = find(events, "outcome_captured")[0]
+    assert captured.data["phase"] == "completed"
+    concluded = find(events, "outcome_concluded")[0]
+    assert (concluded.data["status"], concluded.data["reason"]) == (
+        "verified", "all_assertions_passed")
+    kinds = [event.kind for event in events]
+    assert kinds.index("story_end") < kinds.index("step_passed")
+
+
+def test_schema_compatibility_and_outcome_replay(tmp_path):
+    project = load_example_project()
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="text", selector="#total", expected="5")],
+    )]
+    PlaywrightCapture().capture(project, tmp_path)
+    events = read_events(tmp_path / "events.jsonl")
+    assert events[0].kind == "capture_meta"
+    assert events[0].data["schema"] == 2
+    outcomes = outcomes_from(events)
+    assert len(outcomes) == 1
+    assert outcomes[0]["status"] == "verified"
+    assert outcomes_from([]) == []
+
+
+# ---------------------------------------------------------------------------
+# Additional focused coverage for the M02.3 failure semantics
+# ---------------------------------------------------------------------------
+
+def test_error_status_payload_fields(tmp_path):
+    project = load_example_project()
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="visible", selector="::not-a-selector::")],
+    )]
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    data = find(read_event_log(tmp_path), "assertion_error")[0]["data"]
+    assert {"id", "status", "reason", "duration_ms", "assertion", "target"} <= set(data)
+    assert data["id"] == "step-1-a1"
+    assert data["status"] == "error"
+    assert data["reason"] == "invalid_selector"
+
+
+def test_detached_target_conclusion_is_inconclusive_assertion_error(tmp_path):
+    project = load_example_project()
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[Assertion(kind="visible", selector="#missing")],
+    )]
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    concluded = find(read_event_log(tmp_path), "outcome_concluded")[0]["data"]
+    assert (concluded["status"], concluded["reason"]) == ("inconclusive", "assertion_error")
+    assert concluded["assertions"][0]["status"] == "error"
+
+
+def test_multiple_remaining_assertions_get_not_evaluated_ids(tmp_path):
+    project = load_example_project()
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[
+            Assertion(kind="text", selector="#total", expected="99"),
+            Assertion(kind="visible", selector="#progress"),
+            Assertion(kind="visible", selector="#task-dialog"),
+        ],
+    )]
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    not_evaluated = find(read_event_log(tmp_path), "assertion_not_evaluated")
+    assert [event["data"]["id"] for event in not_evaluated] == [
+        "step-1-a2", "step-1-a3"]
+
+
+def test_failure_ordering_keeps_not_evaluated_before_outcome_captured(tmp_path):
+    project = load_example_project()
+    project.workflow = [Action(
+        action="wait", pause=0,
+        assertions=[
+            Assertion(kind="text", selector="#total", expected="99"),
+            Assertion(kind="visible", selector="#progress"),
+        ],
+    )]
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    assert kinds_of(read_event_log(tmp_path)) == [
+        "capture_meta", "navigation", "step_started", "story_start",
+        "action_performed", "assertion_failed", "assertion_not_evaluated",
+        "outcome_captured", "outcome_concluded", "step_failed",
+    ]
+
+
+def test_safe_step_error_uses_closed_vocabulary():
+    from demoforge.browser import safe_step_error
+
+    assert safe_step_error(AssertionError("secret text")) == {
+        "category": "assertion", "reason": "expectation_not_met"}
+    assert safe_step_error(TimeoutError("timed out")) == {
+        "category": "timeout", "reason": "timeout"}
+    TargetClosedError = type("TargetClosedError", (Exception,), {})
+    assert safe_step_error(TargetClosedError()) == {
+        "category": "page", "reason": "page_unavailable"}
+    assert safe_step_error(RuntimeError("no visible bounding box")) == {
+        "category": "target", "reason": "target_missing"}
+    assert safe_step_error(ValueError("whatever")) == {
+        "category": "unknown", "reason": "unknown"}
+
+
+def test_failure_path_outcome_captured_includes_target_before_and_after(tmp_path):
+    project = load_example_project()
+    project.workflow = [Action(
+        action="wait", selector="#total", pause=0,
+        assertions=[Assertion(kind="text", selector="#total", expected="99")],
+    )]
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    data = find(read_event_log(tmp_path), "outcome_captured")[0]["data"]
+    assert data["target"]["before"]["selector"] == "#total"
+    assert data["target"]["after"]["selector"] == "#total"
+    assert data["target"]["before"]["present"] is True
+    assert data["target"]["after"]["present"] is True

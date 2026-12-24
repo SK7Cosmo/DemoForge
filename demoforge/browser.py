@@ -10,7 +10,7 @@ from .config import Action, Assertion, Project
 from .effects import DOMEffects
 from .events import Event, EventLog, SCHEMA_VERSION
 from .interfaces import BrowserEffects, CaptureResult
-from .outcomes import assertion_result, conclusion
+from .outcomes import assertion_result, assertion_status, conclusion
 
 # Semantic capture is bounded and best effort. These are privacy policy,
 # not user configuration, so they stay constants.
@@ -52,6 +52,104 @@ def check_assertion(page, assertion: Assertion, timeout: int) -> None:
             target.to_contain_text(assertion.expected, timeout=timeout)
         case "value":
             target.to_have_value(assertion.expected, timeout=timeout)
+
+
+# Event kinds for the four assertion statuses.
+ASSERTION_EVENT_KINDS = {
+    "passed": "assertion_passed",
+    "failed": "assertion_failed",
+    "error": "assertion_error",
+    "not_evaluated": "assertion_not_evaluated",
+}
+
+
+def page_available(page) -> bool:
+    """Whether the page still refers to a live target."""
+    check = getattr(page, "is_closed", None)
+    if check is None:
+        return True
+    try:
+        return not check()
+    except Exception:
+        return False
+
+
+def pre_resolve_selector(page, selector) -> str | None:
+    """Pre-resolve an assertion selector.
+
+    Returns None when the selector is usable and resolves to at least one
+    target; otherwise the closed assertion reason. Classification uses
+    observable facts only: never the exception message.
+    """
+    if not page_available(page):
+        return "page_unavailable"
+    try:
+        count = page.locator(selector).count()
+    except Exception:
+        return "invalid_selector"
+    if count == 0:
+        return "target_detached"
+    return None
+
+
+def classify_assertion_error(page, assertion) -> str:
+    """Classify a non-expectation evaluation error from observable facts."""
+    if not page_available(page):
+        return "page_unavailable"
+    if assertion.selector is not None:
+        problem = pre_resolve_selector(page, assertion.selector)
+        if problem is not None:
+            return problem
+    return "descriptor_unavailable"
+
+
+def evaluate_assertion(page, assertion: Assertion, index: int, position: int,
+                       timeout: int) -> tuple[dict, Exception | None]:
+    """Evaluate one assertion.
+
+    Returns the semantic result record and the original exception when the
+    assertion did not pass. Playwright expectation failures (including
+    timeouts) mean the expectation was not met within the window, so they
+    are ``failed``, never ``error``.
+    """
+    started = time.perf_counter()
+    problem = None if assertion.selector is None else pre_resolve_selector(
+        page, assertion.selector)
+    error = None
+    status = "passed"
+    reason = "expectation_met"
+    try:
+        check_assertion(page, assertion, timeout)
+    except AssertionError as exc:
+        error = exc
+        if problem is not None:
+            status, reason = "error", problem
+        else:
+            status, reason = "failed", "expectation_not_met"
+    except TimeoutError as exc:
+        error = exc
+        if problem is not None:
+            status, reason = "error", problem
+        else:
+            status, reason = "failed", "expectation_not_met"
+    except Exception as exc:
+        error = exc
+        if problem is not None:
+            status, reason = "error", problem
+        else:
+            reason = classify_assertion_error(page, assertion)
+            status = assertion_status(reason)
+    if problem is not None and status == "passed":
+        # The pre-resolved facts win: an unusable selector or a missing
+        # target is an evaluation error, never a pass.
+        status, reason = "error", problem
+        if error is None:
+            error = RuntimeError(f"assertion could not be evaluated: {problem}")
+    duration_ms = max(0.0, round((time.perf_counter() - started) * 1000, 3))
+    record = assertion_result(index, position, status, kind=assertion.kind,
+                              selector=assertion.selector, reason=reason,
+                              duration_ms=duration_ms)
+    return record, error
 
 
 def framing(page, box: dict | None, context_selector: str = "dialog:modal") -> dict | None:
@@ -324,20 +422,73 @@ def _conclusion_descriptors(step: Action, before: dict, after: dict) -> tuple[di
     return None, None
 
 
-def perform(page, step: Action, project: Project, effects: BrowserEffects, log: EventLog, index: int):
-    box = None
-    target = None
-    if step.selector:
-        target = page.locator(step.selector)
-        target.wait_for(state="visible")
-        target.scroll_into_view_if_needed()
-        box = target.bounding_box()
-        if box is None:
-            raise RuntimeError(f"Element has no visible bounding box: {step.selector}")
+class _StepRun:
+    """Mutable state for one workflow step."""
 
-    before = snapshot(page, step, project)
+    def __init__(self, index: int, step: Action):
+        self.index = index
+        self.step = step
+        self.error: Exception | None = None
+        self.aborted = False
+        self.target_missing = False
+        self.page_unavailable = False
+        self.story_started = False
+        self.records: list[dict] = []
+        self.before: dict | None = None
+        self.after: dict | None = None
+
+
+def _missing_snapshots(step: Action) -> dict:
+    """Structural stand-in for a snapshot that could not be taken."""
+    return {
+        "target": None,
+        "assertions": [None for _ in step.assertions],
+        "observed": [None for _ in step.observe],
+        "context": None,
+        "url": None,
+    }
+
+
+def _safe_snapshot(page, step, project) -> dict:
+    """Best-effort snapshot: descriptor collection failure never fails the step."""
+    try:
+        return snapshot(page, step, project)
+    except Exception:
+        return _missing_snapshots(step)
+
+
+def _normalize_records(run: _StepRun) -> None:
+    """Give every assertion position a record, in original order."""
+    for position in range(len(run.records) + 1, len(run.step.assertions) + 1):
+        assertion = run.step.assertions[position - 1]
+        run.records.append(assertion_result(
+            run.index, position, "not_evaluated", kind=assertion.kind,
+            selector=assertion.selector, reason="descriptor_unavailable"))
+
+
+def _execute_step(page, step, project, effects, log, index, run) -> None:
+    """Run one step up to and including its assertions.
+
+    Raises on failure; the terminal outcome emission happens in ``perform``
+    so a failed step still gets exactly one ``outcome_captured`` and one
+    ``outcome_concluded``.
+    """
+    box = None
+    if step.selector:
+        try:
+            target = page.locator(step.selector)
+            target.wait_for(state="visible")
+            target.scroll_into_view_if_needed()
+            box = target.bounding_box()
+            if box is None:
+                raise RuntimeError(f"Element has no visible bounding box: {step.selector}")
+        except Exception:
+            run.target_missing = True
+            raise
+    run.before = _safe_snapshot(page, step, project)
     log.emit("story_start", index, caption=step.caption, chapter=step.chapter,
              box=box, frame=framing(page, box, project.context_selector), zoom=step.zoom)
+    run.story_started = True
     if box:
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         effects.move(page, x, y)
@@ -365,59 +516,150 @@ def perform(page, step: Action, project: Project, effects: BrowserEffects, log: 
         case "wait":
             pass
     log.emit("action_performed", index, action=step.action)
-    assertion_records = []
+
+    stopped = False
     for position, assertion in enumerate(step.assertions, 1):
-        started = time.perf_counter()
-        check_assertion(page, assertion, project.timeout_ms)
-        duration_ms = max(0.0, round((time.perf_counter() - started) * 1000, 3))
-        target_descriptor = (describe(page, assertion.selector, project.capture.semantics,
-                                      project.capture.max_text)
-                             if assertion.selector else None)
-        record = assertion_result(index, position, "passed", kind=assertion.kind,
-                                  selector=assertion.selector, reason="expectation_met")
-        assertion_records.append(record)
-        log.emit("assertion_passed", index,
-                 id=record["id"], status=record["status"], reason=record["reason"],
-                 duration_ms=duration_ms,
-                 assertion=assertion_payload(assertion), target=target_descriptor)
-    after = snapshot(page, step, project)
-    log.emit(
-        "outcome_captured", index,
-        outcome_id=f"step-{index}",
-        phase="completed",
-        target={"before": before["target"], "after": after["target"]},
-        assertions=[
+        if stopped:
+            # Remaining assertions after an early stop are not evaluated.
+            record = assertion_result(index, position, "not_evaluated",
+                                      kind=assertion.kind, selector=assertion.selector,
+                                      reason="descriptor_unavailable")
+            run.records.append(record)
+            log.emit("assertion_not_evaluated", index,
+                     id=record["id"], status=record["status"],
+                     reason=record["reason"], assertion=assertion_payload(assertion))
+            continue
+        record, error = evaluate_assertion(page, assertion, index, position,
+                                           project.timeout_ms)
+        run.records.append(record)
+        kind = ASSERTION_EVENT_KINDS[record["status"]]
+        payload = {
+            "id": record["id"],
+            "status": record["status"],
+            "reason": record["reason"],
+            "assertion": assertion_payload(assertion),
+            "target": (describe(page, assertion.selector,
+                                project.capture.semantics,
+                                project.capture.max_text)
+                       if assertion.selector is not None else None),
+        }
+        if "duration_ms" in record:
+            payload["duration_ms"] = record["duration_ms"]
+        log.emit(kind, index, **payload)
+        if record["status"] != "passed":
+            # Early stop: the remaining assertions are not evaluated.
+            if error is not None:
+                run.error = error
+            stopped = True
+    run.after = _safe_snapshot(page, step, project)
+
+
+def _outcome_captured_data(index: int, step: Action, before: dict, after: dict,
+                           records: list[dict], phase: str) -> dict:
+    """``outcome_captured`` payload, preserving the M02.2 shape."""
+    return {
+        "outcome_id": f"step-{index}",
+        "phase": phase,
+        "target": {"before": before["target"], "after": after["target"]},
+        "assertions": [
             {"index": position, "kind": assertion.kind, "selector": assertion.selector,
              "expected": assertion_expected(assertion),
              "before": before["assertions"][position - 1],
              "after": after["assertions"][position - 1],
-             "id": assertion_records[position - 1]["id"],
-             "status": assertion_records[position - 1]["status"]}
+             "id": records[position - 1]["id"],
+             "status": records[position - 1]["status"]}
             for position, assertion in enumerate(step.assertions, 1)
         ],
-        observed=[
+        "observed": [
             {"selector": selector, "before": before["observed"][position],
              "after": after["observed"][position]}
             for position, selector in enumerate(step.observe)
         ],
-        context={"before": before["context"], "after": after["context"]},
-        url={"before": before["url"], "after": after["url"]},
-    )
-    probe_before, probe_after = _conclusion_descriptors(step, before, after)
-    concluded = conclusion(index, assertion_records, before=probe_before, after=probe_after)
-    evidence = {
-        "observation": "outcome_captured",
+        "context": {"before": before["context"], "after": after["context"]},
         "url": {"before": before["url"], "after": after["url"]},
-        "assertions": [record["id"] for record in assertion_records],
     }
-    if step.keyframe:
-        evidence["keyframe"] = (Path("keyframes") / f"step-{index:02d}.png").as_posix()
-    concluded["evidence"] = evidence
+
+
+def _complete_step(run: _StepRun, log: EventLog) -> None:
+    """Emit the terminal ``outcome_captured`` (when the step got that far)
+    and exactly one ``outcome_concluded`` for the step."""
+    _normalize_records(run)
+    index = run.index
+    step = run.step
+    before = run.before if run.before is not None else _missing_snapshots(step)
+    after = run.after if run.after is not None else _missing_snapshots(step)
+    phase = "completed"
+    if run.error is not None:
+        phase = "aborted" if run.aborted else "failed"
+    if run.story_started:
+        log.emit("outcome_captured", index, **_outcome_captured_data(
+            index, step, before, after, run.records, phase))
+    probe_before, probe_after = _conclusion_descriptors(step, before, after)
+    concluded = conclusion(
+        index, run.records, before=probe_before, after=probe_after,
+        aborted=run.aborted, target_missing=run.target_missing,
+        page_unavailable=run.page_unavailable,
+    )
+    if run.story_started:
+        evidence = {
+            "observation": "outcome_captured",
+            "url": {"before": before["url"], "after": after["url"]},
+            "assertions": [record["id"] for record in run.records],
+        }
+        if step.keyframe:
+            evidence["keyframe"] = (Path("keyframes") / f"step-{index:02d}.png").as_posix()
+        concluded["evidence"] = evidence
     # EventLog.emit reserves ``step`` for the envelope, so the conclusion is
     # recorded as a prepared event to keep its own ``step`` field in the data.
     log.record(Event("outcome_concluded", log.now(), index, concluded))
+
+
+def perform(page, step: Action, project: Project, effects: BrowserEffects,
+            log: EventLog, index: int):
+    run = _StepRun(index, step)
+    try:
+        _execute_step(page, step, project, effects, log, index, run)
+    except Exception as error:
+        run.error = error
+        if not page_available(page):
+            # The capture lost the page: the observable fact is a page
+            # that is no longer available, not a capture abort.
+            run.page_unavailable = True
+    try:
+        _complete_step(run, log)
+    except Exception:
+        if run.error is None:
+            raise
+    if run.error is not None:
+        raise run.error
     page.wait_for_timeout(step.pause * 1000)
     log.emit("story_end", index)
+
+
+# Bounded step_failed diagnostics: closed category and reason codes only.
+STEP_ERROR_CATEGORIES = ("assertion", "target", "page", "timeout", "unknown")
+STEP_ERROR_REASONS = ("expectation_not_met", "target_missing", "page_unavailable",
+                      "timeout", "unknown")
+
+
+def safe_step_error(error) -> dict:
+    """Bounded, privacy-safe diagnostic for ``step_failed``.
+
+    Only closed category and reason codes are persisted; the original
+    exception object is preserved for propagation and debugging.
+    """
+    name = type(error).__name__
+    if isinstance(error, AssertionError):
+        category, reason = "assertion", "expectation_not_met"
+    elif isinstance(error, TimeoutError) or name == "TimeoutError":
+        category, reason = "timeout", "timeout"
+    elif name in ("TargetClosedError", "PageClosedError"):
+        category, reason = "page", "page_unavailable"
+    elif isinstance(error, RuntimeError) or name == "RuntimeError":
+        category, reason = "target", "target_missing"
+    else:
+        category, reason = "unknown", "unknown"
+    return {"category": category, "reason": reason}
 
 
 class PlaywrightCapture:
@@ -458,7 +700,7 @@ class PlaywrightCapture:
                     log.emit("step_passed", index, url=sanitize_url(page.url))
                 duration = log.emit("capture_complete").time
             except Exception as error:
-                log.emit("step_failed", current, error=sanitize_text(str(error)))
+                log.emit("step_failed", current, error=safe_step_error(error))
                 try:
                     page.screenshot(path=str(directory / "failure.png"), timeout=2000)
                 except Exception:
