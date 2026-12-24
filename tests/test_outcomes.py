@@ -15,7 +15,7 @@ from vouchreel.outcomes import (
     OUTCOME_REASONS, OUTCOME_STATUSES, REASON_STATUS, STABILITY_STATUSES,
     assertion_id, assertion_result, assertion_status, changed_fields,
     conclusion, outcome_reason, outcome_status, outcomes_from, stability,
-    unverified_changes, verified_claims,
+    unverified_changes, verified_claims, contradictions_from,
 )
 
 
@@ -268,6 +268,123 @@ def test_unverified_change_classification():
     assert [change["field"] for change in
             unverified_changes(before, after, other)] == ["visible", "text"]
     assert unverified_changes(None, None) == []
+
+
+# ---------------------------------------------------------------------------
+# Contradiction detection (M2.4 Slice 1B)
+# ---------------------------------------------------------------------------
+
+def test_contradiction_verified_visible_claim_refuted_by_after_descriptor():
+    """A passed ``visible`` claim contradicted by captured ``visible: false``."""
+    assertions = [assertion_result(1, 1, "passed", kind="visible", selector="#total")]
+    after = {"assertions": [{"selector": "#total", "visible": False}]}
+    contradictions = contradictions_from(assertions, after=after)
+    assert contradictions == [{
+        "selector": "#total",
+        "kind": "visible",
+        "claim": "visible",
+        "observed": False,
+        "field": "visible",
+    }]
+
+
+def test_contradiction_verified_hidden_claim_refuted_by_after_descriptor():
+    """A passed ``hidden`` claim contradicted by captured ``visible: true``."""
+    assertions = [assertion_result(1, 1, "passed", kind="hidden", selector="#total")]
+    after = {"assertions": [{"selector": "#total", "visible": True}]}
+    contradictions = contradictions_from(assertions, after=after)
+    assert contradictions == [{
+        "selector": "#total",
+        "kind": "hidden",
+        "claim": "hidden",
+        "observed": True,
+        "field": "visible",
+    }]
+
+
+def test_contradiction_matching_evidence_is_not_a_contradiction():
+    """Passed claim whose descriptor agrees: no contradiction."""
+    assertions = [assertion_result(1, 1, "passed", kind="visible", selector="#total")]
+    after = {"assertions": [{"selector": "#total", "visible": True}]}
+    assert contradictions_from(assertions, after=after) == []
+
+
+def test_contradiction_unrelated_change_is_not_a_contradiction():
+    """A changed field the assertion does not claim must not contradict."""
+    assertions = [assertion_result(1, 1, "passed", kind="visible", selector="#total")]
+    after = {"assertions": [{"selector": "#total", "visible": True, "text": "7"}]}
+    assert contradictions_from(assertions, after=after) == []
+
+
+def test_contradiction_missing_evidence_is_not_a_contradiction():
+    """Absent descriptor or unknowable field is left unclassified."""
+    assertions = [assertion_result(1, 1, "passed", kind="visible", selector="#total")]
+    assert contradictions_from(assertions, after=None) == []
+    assert contradictions_from(assertions, after={"assertions": []}) == []
+    assert contradictions_from(assertions,
+                               after={"assertions": [{"selector": "#total"}]}) == []
+
+
+def test_contradiction_only_passed_assertions_are_claims():
+    """Failed/error/not_evaluated assertions never produce claims or contradictions."""
+    assertions = [
+        assertion_result(1, 1, "failed", kind="visible", selector="#total"),
+        assertion_result(1, 2, "error", kind="visible", selector="#progress"),
+        assertion_result(1, 3, "not_evaluated", kind="visible", selector="#task-dialog"),
+    ]
+    after = {
+        "assertions": [
+            {"selector": "#total", "visible": False},
+            {"selector": "#progress", "visible": False},
+            {"selector": "#task-dialog", "visible": False},
+        ]
+    }
+    assert contradictions_from(assertions, after=after) == []
+
+
+def test_contradiction_multiple_claims_one_contradicted():
+    """Only the contradicted claim is reported; matching claims are silent."""
+    assertions = [
+        assertion_result(1, 1, "passed", kind="visible", selector="#total"),
+        assertion_result(1, 2, "passed", kind="visible", selector="#progress"),
+        assertion_result(1, 3, "passed", kind="hidden", selector="#task-dialog"),
+    ]
+    after = {
+        "assertions": [
+            {"selector": "#total", "visible": False},   # contradicted
+            {"selector": "#progress", "visible": True}, # matches
+            {"selector": "#task-dialog", "visible": False}, # matches (hidden)
+        ]
+    }
+    contradictions = contradictions_from(assertions, after=after)
+    assert len(contradictions) == 1
+    assert contradictions[0]["selector"] == "#total"
+    assert contradictions[0]["kind"] == "visible"
+
+
+def test_contradiction_non_visibility_claims_left_unclassified():
+    """Text/value/url claims are not compared; no contradiction raised."""
+    assertions = [
+        assertion_result(1, 1, "passed", kind="text", selector="#total"),
+        assertion_result(1, 2, "passed", kind="value", selector="#task-title"),
+        assertion_result(1, 3, "passed", kind="url", selector=None),
+    ]
+    after = {
+        "assertions": [
+            {"selector": "#total", "visible": True, "text": "99"},
+            {"selector": "#task-title", "visible": True, "value": "other"},
+        ]
+    }
+    assert contradictions_from(assertions, after=after) == []
+
+
+def test_conclusion_carries_computed_contradictions():
+    """conclusion() passes caller-supplied contradictions through unchanged."""
+    contradictions = [{"selector": "#total", "kind": "visible", "claim": "visible",
+                       "observed": False, "field": "visible"}]
+    result = conclusion(1, contradictions=contradictions)
+    assert result["contradictions"] == contradictions
+    assert result["contradictions"] is not contradictions
 
 
 # ---------------------------------------------------------------------------

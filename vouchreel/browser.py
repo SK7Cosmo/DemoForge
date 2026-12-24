@@ -10,7 +10,9 @@ from .config import Action, Assertion, Project
 from .effects import DOMEffects
 from .events import Event, EventLog, SCHEMA_VERSION
 from .interfaces import BrowserEffects, CaptureResult
-from .outcomes import assertion_result, assertion_status, conclusion
+from .outcomes import (
+    assertion_result, assertion_status, conclusion, contradictions_from,
+)
 
 # Semantic capture is bounded and best effort. These are privacy policy,
 # not user configuration, so they stay constants.
@@ -601,11 +603,15 @@ def _complete_step(run: _StepRun, log: EventLog) -> None:
     execution_failed = (run.error is not None
                         and not run.page_unavailable
                         and not run.target_missing)
+    # Detect direct conflicts between verified claims and the captured
+    # after-state. Missing evidence never produces a contradiction.
+    contradictions = contradictions_from(run.records, after=after)
     concluded = conclusion(
         index, run.records, before=probe_before, after=probe_after,
         aborted=run.aborted, execution_failed=execution_failed,
         target_missing=run.target_missing,
         page_unavailable=run.page_unavailable,
+        contradictions=contradictions,
     )
     if run.story_started:
         evidence = {

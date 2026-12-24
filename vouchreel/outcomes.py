@@ -257,6 +257,58 @@ def unverified_changes(before: dict | None, after: dict | None, assertions=()) -
     ]
 
 
+def contradictions_from(assertions, after: dict | None = None) -> list[dict]:
+    """Detect direct conflicts between verified claims and captured observations.
+
+    Only passed assertions produce claims. A claim conflicts with evidence when
+    the same selector's captured descriptor directly contradicts what the
+    assertion established.
+
+    Only visibility claims (``visible`` / ``hidden``) are comparable: the
+    ``visible`` descriptor field is always captured regardless of the configured
+    semantics and is directly comparable to the assertion's claim. Other
+    assertion kinds are not compared because their expectations are not carried
+    in assertion records and their descriptor fields depend on semantics, so a
+    mismatch could not be established reliably from the available data.
+
+    Missing evidence never produces a contradiction: an absent descriptor or an
+    unknowable ``visible`` field is left unclassified rather than guessed.
+
+    Returns a list of structured contradiction entries, deterministic in
+    assertion order.
+    """
+    contradictions = []
+    evidence: dict[str, dict] = {}
+    if isinstance(after, dict):
+        target = after.get("target")
+        if isinstance(target, dict) and target.get("selector"):
+            evidence[target["selector"]] = target
+        for descriptor in after.get("assertions", []):
+            if isinstance(descriptor, dict) and descriptor.get("selector"):
+                evidence[descriptor["selector"]] = descriptor
+    for claim in verified_claims(assertions):
+        selector = claim.get("selector")
+        kind = claim.get("kind")
+        if not selector or kind not in ("visible", "hidden"):
+            continue
+        descriptor = evidence.get(selector)
+        if not isinstance(descriptor, dict):
+            continue
+        visible = descriptor.get("visible")
+        if visible is None:
+            continue
+        claimed_visible = kind == "visible"
+        if visible != claimed_visible:
+            contradictions.append({
+                "selector": selector,
+                "kind": kind,
+                "claim": "visible" if claimed_visible else "hidden",
+                "observed": bool(visible),
+                "field": "visible",
+            })
+    return contradictions
+
+
 def stability(before: dict | None, after: dict | None) -> dict:
     """Conservative stability record for two descriptor observations.
 

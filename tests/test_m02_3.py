@@ -585,3 +585,55 @@ def test_action_time_exception_after_target_resolved_is_inconclusive(tmp_path):
     step2_events = [e for e in events if e["step"] == 2]
     assert not any(e["kind"] == "step_passed" for e in step2_events)
     assert any(e["kind"] == "step_failed" for e in step2_events)
+
+
+def test_complete_step_populates_contradiction_for_refuted_visible_claim(tmp_path):
+    """_complete_step records a contradiction when evidence refutes a passed claim."""
+    step = Action(action="wait", pause=0,
+                  assertions=[Assertion(kind="visible", selector="#total")])
+    run = _StepRun(1, step)
+    run.records = [assertion_result(1, 1, "passed", kind="visible", selector="#total")]
+    run.story_started = True
+    run.before = {
+        "target": None, "assertions": [{"selector": "#total", "visible": True}],
+        "observed": [], "context": None, "url": None,
+    }
+    run.after = {
+        "target": None, "assertions": [{"selector": "#total", "visible": False}],
+        "observed": [], "context": None, "url": None,
+    }
+    log = EventLog(tmp_path / "events.jsonl")
+    _complete_step(run, log)
+    concluded = [e for e in log.events if e.kind == "outcome_concluded"]
+    assert len(concluded) == 1
+    assert concluded[0].data["status"] == "verified"
+    assert concluded[0].data["reason"] == "all_assertions_passed"
+    assert concluded[0].data["contradictions"] == [{
+        "selector": "#total",
+        "kind": "visible",
+        "claim": "visible",
+        "observed": False,
+        "field": "visible",
+    }]
+
+
+def test_complete_step_no_contradiction_when_evidence_matches(tmp_path):
+    """Matching evidence yields an empty contradictions list."""
+    step = Action(action="wait", pause=0,
+                  assertions=[Assertion(kind="visible", selector="#total")])
+    run = _StepRun(1, step)
+    run.records = [assertion_result(1, 1, "passed", kind="visible", selector="#total")]
+    run.story_started = True
+    run.before = {
+        "target": None, "assertions": [{"selector": "#total", "visible": True}],
+        "observed": [], "context": None, "url": None,
+    }
+    run.after = {
+        "target": None, "assertions": [{"selector": "#total", "visible": True}],
+        "observed": [], "context": None, "url": None,
+    }
+    log = EventLog(tmp_path / "events.jsonl")
+    _complete_step(run, log)
+    concluded = [e for e in log.events if e.kind == "outcome_concluded"]
+    assert len(concluded) == 1
+    assert concluded[0].data["contradictions"] == []
