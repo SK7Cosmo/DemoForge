@@ -229,6 +229,49 @@ def test_schema2_events_do_not_change_scene_extraction():
         CaptureResult(footage, schema2, 2.0))
 
 
+def test_semantic_outcome_events_do_not_change_scene_extraction():
+    base = [
+        Event("navigation", 0.0, None, {"url": "file:///fixture/index.html"}),
+        Event("story_start", 0.5, 1, {"caption": "One", "chapter": "A",
+                                     "box": {"x": 0, "y": 0, "width": 10, "height": 10},
+                                     "zoom": 1.0}),
+        Event("story_end", 2.0, 1),
+    ]
+    enriched = [
+        Event("capture_meta", 0.0, None, {"schema": 2}),
+        base[0], base[1],
+        Event("assertion_passed", 1.2, 1, {
+            "id": "step-1-a1", "status": "passed", "reason": "expectation_met",
+            "duration_ms": 12.5,
+            "assertion": {"kind": "visible", "selector": "#x", "expected": None},
+            "target": descriptor("#x", count=1, box=BOX, visible=True),
+        }),
+        Event("outcome_captured", 1.5, 1, {
+            "outcome_id": "step-1", "phase": "completed",
+            "target": {"before": None, "after": None},
+            "assertions": [], "observed": [],
+            "context": {"before": None, "after": None},
+            "url": {"before": "file:///fixture/index.html",
+                    "after": "file:///fixture/index.html"},
+        }),
+        Event("outcome_concluded", 1.6, 1, {
+            "step": 1, "status": "verified", "reason": "all_assertions_passed",
+            "assertions": [], "verified_claims": [], "unverified_changes": [],
+            "contradictions": [], "warnings": [],
+            "stability": {"status": "unknown", "changed": []},
+            "evidence": {"observation": "outcome_captured",
+                         "url": {"before": "file:///fixture/index.html",
+                                 "after": "file:///fixture/index.html"},
+                         "assertions": []},
+        }),
+        base[2],
+        Event("step_passed", 2.1, 1, {"url": "file:///fixture/index.html"}),
+    ]
+    footage = Path("fixture.webm")
+    assert scenes_from(CaptureResult(footage, base, 2.0)) == scenes_from(
+        CaptureResult(footage, enriched, 2.0))
+
+
 # ---------------------------------------------------------------------------
 # URL sanitization (DF-06 M1.1)
 # ---------------------------------------------------------------------------

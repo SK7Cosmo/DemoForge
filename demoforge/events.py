@@ -32,7 +32,10 @@ class EventLog:
         self.started = time.monotonic()
 
     def emit(self, kind: str, step: int | None = None, **data) -> Event:
-        event = Event(kind, self.now(), step, data)
+        return self.record(Event(kind, self.now(), step, data))
+
+    def record(self, event: Event) -> Event:
+        """Append a prepared event, preserving its data exactly as built."""
         self.events.append(event)
         with self.path.open("a", encoding="utf-8") as file:
             file.write(json.dumps(asdict(event), ensure_ascii=False) + "\n")

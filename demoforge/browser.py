@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+import time
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -7,8 +8,9 @@ from playwright.sync_api import expect, sync_playwright
 from . import __version__
 from .config import Action, Assertion, Project
 from .effects import DOMEffects
-from .events import EventLog, SCHEMA_VERSION
+from .events import Event, EventLog, SCHEMA_VERSION
 from .interfaces import BrowserEffects, CaptureResult
+from .outcomes import assertion_result, conclusion
 
 # Semantic capture is bounded and best effort. These are privacy policy,
 # not user configuration, so they stay constants.
@@ -313,6 +315,15 @@ def capture_metadata(project: Project) -> dict:
     }
 
 
+def _conclusion_descriptors(step: Action, before: dict, after: dict) -> tuple[dict | None, dict | None]:
+    """Descriptors a step conclusion compares: the target, else the first assertion."""
+    if step.selector:
+        return before["target"], after["target"]
+    if step.assertions:
+        return before["assertions"][0], after["assertions"][0]
+    return None, None
+
+
 def perform(page, step: Action, project: Project, effects: BrowserEffects, log: EventLog, index: int):
     box = None
     target = None
@@ -354,22 +365,34 @@ def perform(page, step: Action, project: Project, effects: BrowserEffects, log: 
         case "wait":
             pass
     log.emit("action_performed", index, action=step.action)
-    for assertion in step.assertions:
+    assertion_records = []
+    for position, assertion in enumerate(step.assertions, 1):
+        started = time.perf_counter()
         check_assertion(page, assertion, project.timeout_ms)
+        duration_ms = max(0.0, round((time.perf_counter() - started) * 1000, 3))
         target_descriptor = (describe(page, assertion.selector, project.capture.semantics,
                                       project.capture.max_text)
                              if assertion.selector else None)
-        log.emit("assertion_passed", index, assertion=assertion_payload(assertion),
-                 target=target_descriptor)
+        record = assertion_result(index, position, "passed", kind=assertion.kind,
+                                  selector=assertion.selector, reason="expectation_met")
+        assertion_records.append(record)
+        log.emit("assertion_passed", index,
+                 id=record["id"], status=record["status"], reason=record["reason"],
+                 duration_ms=duration_ms,
+                 assertion=assertion_payload(assertion), target=target_descriptor)
     after = snapshot(page, step, project)
     log.emit(
         "outcome_captured", index,
+        outcome_id=f"step-{index}",
+        phase="completed",
         target={"before": before["target"], "after": after["target"]},
         assertions=[
             {"index": position, "kind": assertion.kind, "selector": assertion.selector,
              "expected": assertion_expected(assertion),
              "before": before["assertions"][position - 1],
-             "after": after["assertions"][position - 1]}
+             "after": after["assertions"][position - 1],
+             "id": assertion_records[position - 1]["id"],
+             "status": assertion_records[position - 1]["status"]}
             for position, assertion in enumerate(step.assertions, 1)
         ],
         observed=[
@@ -380,6 +403,19 @@ def perform(page, step: Action, project: Project, effects: BrowserEffects, log: 
         context={"before": before["context"], "after": after["context"]},
         url={"before": before["url"], "after": after["url"]},
     )
+    probe_before, probe_after = _conclusion_descriptors(step, before, after)
+    concluded = conclusion(index, assertion_records, before=probe_before, after=probe_after)
+    evidence = {
+        "observation": "outcome_captured",
+        "url": {"before": before["url"], "after": after["url"]},
+        "assertions": [record["id"] for record in assertion_records],
+    }
+    if step.keyframe:
+        evidence["keyframe"] = (Path("keyframes") / f"step-{index:02d}.png").as_posix()
+    concluded["evidence"] = evidence
+    # EventLog.emit reserves ``step`` for the envelope, so the conclusion is
+    # recorded as a prepared event to keep its own ``step`` field in the data.
+    log.record(Event("outcome_concluded", log.now(), index, concluded))
     page.wait_for_timeout(step.pause * 1000)
     log.emit("story_end", index)
 
